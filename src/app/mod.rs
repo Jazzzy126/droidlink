@@ -1,4 +1,5 @@
 mod apk;
+mod bootstrap;
 mod command_palette;
 mod device_files;
 mod device_workbench;
@@ -13,6 +14,7 @@ mod wireless;
 
 use crate::adb::{self, AdbDevice, AdbStatus, CommandResult};
 use crate::downloader::DownloadProgress;
+use bootstrap::BootstrapItemState;
 use crate::mdns::{self, DiscoveredMdnsDevice, MdnsManager, MdnsUiEvent, QrSession, SharedMdns};
 use crate::mirror_hotkeys::{MirrorHotkeyAction, MirrorHotkeyEvent, MirrorHotkeyManager};
 use crate::scrcpy::{
@@ -205,6 +207,8 @@ pub(super) enum AppEvent {
     AdbUpdateFinished(Result<AdbStatus, String>),
     ScrcpyUpdateProgress(DownloadProgress),
     ScrcpyUpdateFinished(Result<ScrcpyStatus, String>),
+    FontUpdateProgress(DownloadProgress),
+    FontUpdateFinished(Result<Vec<u8>, String>),
     DeviceDetails {
         serial: String,
         result: Result<Box<DeviceDetails>, String>,
@@ -350,6 +354,14 @@ pub struct QuickLinkApp {
     pub(super) scrcpy_custom_url: String,
     pub(super) scrcpy_updating: bool,
     pub(super) scrcpy_progress: Option<DownloadProgress>,
+
+    // Startup bootstrap
+    pub(super) bootstrap_active: bool,
+    bootstrap_font: BootstrapItemState,
+    bootstrap_adb: BootstrapItemState,
+    bootstrap_scrcpy: BootstrapItemState,
+    pub(super) font_updating: bool,
+    pub(super) font_progress: Option<DownloadProgress>,
 
     // Inline copy checkmark feedback (no toast)
     pub(super) copied_key: Option<(String, Instant)>,
@@ -537,11 +549,16 @@ impl QuickLinkApp {
             scrcpy_custom_url: String::new(),
             scrcpy_updating: false,
             scrcpy_progress: None,
+            bootstrap_active: true,
+            bootstrap_font: BootstrapItemState::Checking,
+            bootstrap_adb: BootstrapItemState::Checking,
+            bootstrap_scrcpy: BootstrapItemState::Checking,
+            font_updating: false,
+            font_progress: None,
             copied_key: None,
         };
 
-        app.refresh_statuses();
-        app.refresh_devices();
+        app.start_bootstrap();
 
         cx.spawn_in(window, async move |this, cx| {
             let mut next_tick = Duration::from_secs(1);
@@ -592,7 +609,9 @@ impl QuickLinkApp {
                             }
                         }
 
-                        if app.last_auto_refresh.elapsed() >= Duration::from_secs(4) {
+                        if !app.bootstrap_active
+                            && app.last_auto_refresh.elapsed() >= Duration::from_secs(4)
+                        {
                             app.refresh_devices();
                             dirty = true;
                         }
@@ -742,6 +761,73 @@ impl QuickLinkApp {
                 self.load_remote_files(&serial, "/sdcard");
             }
         }
+        cx.notify();
+    }
+
+    pub(super) fn start_bootstrap(&mut self) {
+        if crate::fonts::is_cjk_font_cached() {
+            self.bootstrap_font = BootstrapItemState::Ready("已缓存".to_string());
+        } else {
+            self.bootstrap_font = BootstrapItemState::Downloading;
+            self.start_font_download();
+        }
+        self.bootstrap_adb = BootstrapItemState::Checking;
+        self.bootstrap_scrcpy = BootstrapItemState::Checking;
+        self.refresh_statuses();
+    }
+
+    pub(super) fn start_font_download(&mut self) {
+        if self.font_updating {
+            return;
+        }
+        self.font_updating = true;
+        self.font_progress = None;
+        let tx = self.event_tx.clone();
+        let (ptx, mut prx) = mpsc::unbounded_channel();
+        let p_fwd = tx.clone();
+        self.rt.spawn(async move {
+            while let Some(p) = prx.recv().await {
+                let _ = p_fwd.send(AppEvent::FontUpdateProgress(p));
+            }
+        });
+        self.rt.spawn(async move {
+            let res = crate::fonts::download_cjk_font(ptx).await;
+            let _ = tx.send(AppEvent::FontUpdateFinished(res));
+        });
+    }
+
+    fn maybe_finish_bootstrap(&mut self) {
+        if !self.bootstrap_active {
+            return;
+        }
+        let all_ready = matches!(self.bootstrap_font, BootstrapItemState::Ready(_))
+            && matches!(self.bootstrap_adb, BootstrapItemState::Ready(_))
+            && matches!(self.bootstrap_scrcpy, BootstrapItemState::Ready(_));
+        if all_ready {
+            self.bootstrap_active = false;
+            self.refresh_devices();
+        }
+    }
+
+    pub(super) fn retry_failed_bootstrap(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.bootstrap_font, BootstrapItemState::Failed(_)) {
+            self.bootstrap_font = BootstrapItemState::Downloading;
+            self.start_font_download();
+        }
+        if matches!(self.bootstrap_adb, BootstrapItemState::Failed(_)) {
+            self.bootstrap_adb = BootstrapItemState::Downloading;
+            self.start_adb_update();
+        }
+        if matches!(self.bootstrap_scrcpy, BootstrapItemState::Failed(_)) {
+            self.bootstrap_scrcpy = BootstrapItemState::Downloading;
+            self.start_scrcpy_update();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn skip_bootstrap(&mut self, cx: &mut Context<Self>) {
+        self.bootstrap_active = false;
+        self.refresh_devices();
         cx.notify();
     }
 
@@ -1160,6 +1246,9 @@ impl QuickLinkApp {
     }
 
     fn handle_drop(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bootstrap_active {
+            return;
+        }
         if let Some(apk) = paths
             .paths()
             .iter()
@@ -1181,16 +1270,46 @@ impl QuickLinkApp {
                 if self.adb_custom_url.trim().is_empty() {
                     self.adb_custom_url = status.default_download_url.clone();
                 }
+                let available = status.available;
+                let detail = status.version.clone().unwrap_or_default();
                 self.adb_status = Some(status);
+                if self.bootstrap_active {
+                    if available {
+                        self.bootstrap_adb = BootstrapItemState::Ready(detail);
+                        self.maybe_finish_bootstrap();
+                    } else {
+                        self.bootstrap_adb = BootstrapItemState::Downloading;
+                        self.start_adb_update();
+                    }
+                }
             }
             AppEvent::AdbStatus(Err(e)) => {
-                self.notify(ToastKind::Error, e, window, cx);
+                if self.bootstrap_active {
+                    self.bootstrap_adb = BootstrapItemState::Failed(e);
+                } else {
+                    self.notify(ToastKind::Error, e, window, cx);
+                }
             }
             AppEvent::ScrcpyStatus(Ok(status)) => {
+                let available = status.available;
+                let detail = status.version.clone().unwrap_or_default();
                 self.scrcpy_status = Some(status);
+                if self.bootstrap_active {
+                    if available {
+                        self.bootstrap_scrcpy = BootstrapItemState::Ready(detail);
+                        self.maybe_finish_bootstrap();
+                    } else {
+                        self.bootstrap_scrcpy = BootstrapItemState::Downloading;
+                        self.start_scrcpy_update();
+                    }
+                }
             }
             AppEvent::ScrcpyStatus(Err(e)) => {
-                self.notify(ToastKind::Error, e, window, cx);
+                if self.bootstrap_active {
+                    self.bootstrap_scrcpy = BootstrapItemState::Failed(e);
+                } else {
+                    self.notify(ToastKind::Error, e, window, cx);
+                }
             }
             AppEvent::Devices(Ok(list)) => {
                 self.loading_devices = false;
@@ -1317,12 +1436,22 @@ impl QuickLinkApp {
                 self.adb_updating = false;
                 match res {
                     Ok(status) => {
+                        let detail = status.version.clone().unwrap_or_default();
                         self.adb_status = Some(status);
-                        self.notify(ToastKind::Success, "ADB platform-tools 更新完成", window, cx);
-                        self.refresh_devices();
+                        if self.bootstrap_active {
+                            self.bootstrap_adb = BootstrapItemState::Ready(detail);
+                            self.maybe_finish_bootstrap();
+                        } else {
+                            self.notify(ToastKind::Success, "ADB platform-tools 更新完成", window, cx);
+                            self.refresh_devices();
+                        }
                     }
                     Err(e) => {
-                        self.notify(ToastKind::Error, e, window, cx);
+                        if self.bootstrap_active {
+                            self.bootstrap_adb = BootstrapItemState::Failed(e);
+                        } else {
+                            self.notify(ToastKind::Error, e, window, cx);
+                        }
                     }
                 }
             }
@@ -1333,11 +1462,37 @@ impl QuickLinkApp {
                 self.scrcpy_updating = false;
                 match res {
                     Ok(status) => {
+                        let detail = status.version.clone().unwrap_or_default();
                         self.scrcpy_status = Some(status);
-                        self.notify(ToastKind::Success, "scrcpy 安装/更新完成", window, cx);
+                        if self.bootstrap_active {
+                            self.bootstrap_scrcpy = BootstrapItemState::Ready(detail);
+                            self.maybe_finish_bootstrap();
+                        } else {
+                            self.notify(ToastKind::Success, "scrcpy 安装/更新完成", window, cx);
+                        }
                     }
                     Err(e) => {
-                        self.notify(ToastKind::Error, e, window, cx);
+                        if self.bootstrap_active {
+                            self.bootstrap_scrcpy = BootstrapItemState::Failed(e);
+                        } else {
+                            self.notify(ToastKind::Error, e, window, cx);
+                        }
+                    }
+                }
+            }
+            AppEvent::FontUpdateProgress(p) => {
+                self.font_progress = Some(p);
+            }
+            AppEvent::FontUpdateFinished(res) => {
+                self.font_updating = false;
+                match res {
+                    Ok(bytes) => {
+                        crate::theme::register_cjk_font_bytes(bytes, cx);
+                        self.bootstrap_font = BootstrapItemState::Ready("已下载".to_string());
+                        self.maybe_finish_bootstrap();
+                    }
+                    Err(e) => {
+                        self.bootstrap_font = BootstrapItemState::Failed(e);
                     }
                 }
             }
@@ -1595,34 +1750,61 @@ impl Render for QuickLinkApp {
             })
             .on_drop(cx.listener(Self::handle_drop))
             .on_action(cx.listener(|this, _: &ToggleRail, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.toggle_rail(cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.toggle_inspector(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.open_command_palette(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowDevices, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.active_nav = NavTab::Devices;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ShowWireless, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.active_nav = NavTab::Wireless;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ShowApk, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.active_nav = NavTab::Apk;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ShowScrcpy, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.active_nav = NavTab::Scrcpy;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &RefreshCurrent, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 this.refresh_current_page(cx);
             }))
-            .on_action(cx.listener(|_, _: &OpenSettings, _, cx| {
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 settings_window::open_settings(SettingsTab::Appearance, cx);
             }))
             .on_action(cx.listener(|_, _: &ZoomIn, _, cx| {
@@ -1635,6 +1817,9 @@ impl Render for QuickLinkApp {
                 crate::ui_zoom::reset(cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+                if this.bootstrap_active {
+                    return;
+                }
                 if this.palette_open {
                     this.palette_open = false;
                     window.focus(&this.focus_handle, cx);
@@ -1645,6 +1830,10 @@ impl Render for QuickLinkApp {
                     cx.notify();
                 }
             }));
+
+        if self.bootstrap_active {
+            return root.child(self.render_bootstrap_screen(window, cx));
+        }
 
         let shell_el = self.render_shell(window, cx);
         let palette_el = self.palette_open.then(|| self.render_command_palette(window, cx));

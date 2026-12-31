@@ -3,7 +3,7 @@ use crate::downloader::DownloadStage;
 use crate::theme::{self, AppearancePreference};
 use crate::ui::{
     BAND_HEIGHT, CONTENT_MAX_W_NARROW, FONT_BODY, FONT_CAPTION, FONT_LABEL, FONT_ROW_TITLE,
-    FONT_TITLE, RADIUS_MD, RADIUS_XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
+    FONT_TITLE, RADIUS_LG, RADIUS_MD, RADIUS_XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
     SPACE_XXL, WakeBtnStyle, chip_btn, ms_icon, render_window_controls, wake_btn,
     wake_btn_loading, wake_input, zpx,
 };
@@ -238,8 +238,11 @@ impl SettingsWindow {
 
     fn render_appearance(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
+        let is_dark = theme.mode.is_dark();
+        let wb = theme::workbench(is_dark);
         let cur_pref = theme::current_preference();
+        let cur_accent = theme::current_accent();
+        let cur_radius = theme::current_radius_style();
         let cur_zoom = crate::ui_zoom::percent();
 
         let theme_opts = [
@@ -253,7 +256,7 @@ impl SettingsWindow {
             .gap(SPACE_LG)
             .child(page_header(
                 "外观",
-                "配置应用主题与界面缩放比例",
+                "配置应用主题、强调色、圆角风格与界面缩放比例",
                 wb.on_surface,
                 wb.on_surface_variant,
                 wb.outline_variant,
@@ -302,6 +305,156 @@ impl SettingsWindow {
                                         theme,
                                     )
                                 }),
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .p(SPACE_LG)
+                            .border_t_1()
+                            .border_color(wb.outline_variant)
+                            .items_center()
+                            .justify_between()
+                            .gap(SPACE_MD)
+                            .child(
+                                v_flex()
+                                    .gap(zpx(2.))
+                                    .child(
+                                        div()
+                                            .text_size(FONT_BODY)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(wb.on_surface)
+                                            .child("主题色"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(FONT_CAPTION)
+                                            .text_color(wb.on_surface_variant)
+                                            .child("选择应用强调色，所有预设均满足对比度标准"),
+                                    ),
+                            )
+                            .child(h_flex().gap(SPACE_XS).flex_wrap().justify_end().children(
+                                theme::AccentColor::ALL.into_iter().map(|accent| {
+                                    let active = cur_accent == accent;
+                                    let swatch = accent.swatch_color(is_dark);
+                                    div()
+                                        .id(("set-accent", accent.index()))
+                                        .h(zpx(30.))
+                                        .px(SPACE_SM)
+                                        .rounded(RADIUS_LG)
+                                        .flex()
+                                        .items_center()
+                                        .gap(zpx(6.))
+                                        .cursor_pointer()
+                                        .border_1()
+                                        .map(|el| {
+                                            if active {
+                                                el.bg(wb.surface_high)
+                                                    .border_color(wb.primary)
+                                                    .text_color(wb.on_surface)
+                                            } else {
+                                                el.bg(wb.surface)
+                                                    .border_color(wb.outline_variant)
+                                                    .text_color(wb.on_surface_variant)
+                                                    .hover(move |s| {
+                                                        s.bg(wb.surface_high)
+                                                            .text_color(wb.on_surface)
+                                                    })
+                                            }
+                                        })
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            theme::set_accent_color(accent, cx);
+                                            cx.notify();
+                                        }))
+                                        .child(div().size(zpx(10.)).rounded_full().bg(swatch))
+                                        .child(
+                                            div()
+                                                .text_size(FONT_CAPTION)
+                                                .font_weight(if active {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::MEDIUM
+                                                })
+                                                .child(accent.label()),
+                                        )
+                                }),
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .p(SPACE_LG)
+                            .border_t_1()
+                            .border_color(wb.outline_variant)
+                            .items_center()
+                            .justify_between()
+                            .gap(SPACE_MD)
+                            .child(
+                                v_flex()
+                                    .gap(zpx(2.))
+                                    .child(
+                                        div()
+                                            .text_size(FONT_BODY)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(wb.on_surface)
+                                            .child("圆角风格"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(FONT_CAPTION)
+                                            .text_color(wb.on_surface_variant)
+                                            .child("全局调整按钮、卡片与输入框的圆角弧度"),
+                                    ),
+                            )
+                            .child(h_flex().gap(SPACE_XS).children(
+                                theme::RadiusStyle::ALL.into_iter().map(|style| {
+                                    chip_btn(
+                                        ("set-radius", style.index()),
+                                        style.label(),
+                                        cur_radius == style,
+                                        cx.listener(move |_, _, _, cx| {
+                                            theme::set_radius_style(style, cx);
+                                            cx.notify();
+                                        }),
+                                        theme,
+                                    )
+                                }),
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .p(SPACE_LG)
+                            .border_t_1()
+                            .border_color(wb.outline_variant)
+                            .items_center()
+                            .justify_between()
+                            .gap(SPACE_MD)
+                            .child(
+                                v_flex()
+                                    .gap(zpx(2.))
+                                    .child(
+                                        div()
+                                            .text_size(FONT_BODY)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(wb.on_surface)
+                                            .child("展开左侧导航栏"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(FONT_CAPTION)
+                                            .text_color(wb.on_surface_variant)
+                                            .child("在左侧导航栏中同时显示图标与页面名称"),
+                                    ),
+                            )
+                            .child(crate::ui::wb_switch(
+                                "set-rail-expanded",
+                                theme::rail_expanded(),
+                                cx.listener(|_, v: &bool, _, cx| {
+                                    theme::set_rail_expanded(*v, cx);
+                                    cx.notify();
+                                }),
+                                theme,
                             )),
                     )
                     .child(

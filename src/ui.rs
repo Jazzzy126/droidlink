@@ -160,21 +160,55 @@ pub const SPACE_XL: Zpx = Zpx(24.);
 pub const SPACE_XXL: Zpx = Zpx(32.);
 pub const ICON_TEXT_GAP: Zpx = Zpx(6.);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rpx(pub f32);
+
+impl Rpx {
+    pub fn get(self) -> Pixels {
+        px(self.0 * crate::ui_zoom::factor() * crate::theme::radius_factor())
+    }
+}
+
+impl From<Rpx> for Pixels {
+    fn from(value: Rpx) -> Self {
+        value.get()
+    }
+}
+
+impl From<Rpx> for AbsoluteLength {
+    fn from(value: Rpx) -> Self {
+        value.get().into()
+    }
+}
+
+impl From<Rpx> for DefiniteLength {
+    fn from(value: Rpx) -> Self {
+        value.get().into()
+    }
+}
+
+impl From<Rpx> for Length {
+    fn from(value: Rpx) -> Self {
+        value.get().into()
+    }
+}
+
 // ---------------- Concentric Radii ----------------
 #[allow(dead_code)]
-pub const RADIUS_SM: Zpx = Zpx(2.);
-pub const RADIUS_DEFAULT: Zpx = Zpx(4.);
-pub const RADIUS_MD: Zpx = Zpx(6.);
-pub const RADIUS_LG: Zpx = Zpx(8.);
-pub const RADIUS_XL: Zpx = Zpx(12.);
-pub const RADIUS_2XL: Zpx = Zpx(16.);
+pub const RADIUS_SM: Rpx = Rpx(2.);
+pub const RADIUS_DEFAULT: Rpx = Rpx(4.);
+pub const RADIUS_MD: Rpx = Rpx(6.);
+pub const RADIUS_LG: Rpx = Rpx(8.);
+pub const RADIUS_XL: Rpx = Rpx(12.);
+pub const RADIUS_2XL: Rpx = Rpx(16.);
 #[allow(dead_code)]
-pub const RADIUS_3XL: Zpx = Zpx(20.);
+pub const RADIUS_3XL: Rpx = Rpx(20.);
 
 // ---------------- Shell Dimensions (Stitch) ----------------
 pub const BAND_HEIGHT: Zpx = Zpx(48.);
 pub const SUBHEADER_HEIGHT: Zpx = Zpx(44.);
 pub const RAIL_WIDTH: Zpx = Zpx(56.);
+pub const RAIL_WIDTH_EXPANDED: Zpx = Zpx(152.);
 pub const RAIL_BTN: Zpx = Zpx(40.);
 pub const LIST_WIDTH: Zpx = Zpx(256.);
 pub const LIST_WIDTH_WIRELESS: Zpx = Zpx(288.);
@@ -200,14 +234,8 @@ pub fn segment_on_shadow(dark: bool) -> Vec<BoxShadow> {
 }
 
 // ---------------- Focus Ring Shadow ----------------
-pub fn focus_ring_shadow(ring: Hsla) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: ring,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: zpx(2.),
-        inset: false,
-    }]
+pub fn focus_ring_shadow(_ring: Hsla) -> Vec<BoxShadow> {
+    Vec::new()
 }
 
 pub fn keyed_focus(

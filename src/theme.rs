@@ -5,6 +5,200 @@ use gpui_kit::{
     component::{ActiveTheme as _, Theme, ThemeMode},
 };
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentColor {
+    Teal,
+    Blue,
+    Amber,
+    Violet,
+    Graphite,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 5] = [
+        Self::Teal,
+        Self::Blue,
+        Self::Amber,
+        Self::Violet,
+        Self::Graphite,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Teal => "teal",
+            Self::Blue => "blue",
+            Self::Amber => "amber",
+            Self::Violet => "violet",
+            Self::Graphite => "graphite",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Teal => "青绿",
+            Self::Blue => "技术蓝",
+            Self::Amber => "琥珀橙",
+            Self::Violet => "紫罗兰",
+            Self::Graphite => "石墨灰",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "blue" => Self::Blue,
+            "amber" => Self::Amber,
+            "violet" => Self::Violet,
+            "graphite" => Self::Graphite,
+            _ => Self::Teal,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Teal => 0,
+            Self::Blue => 1,
+            Self::Amber => 2,
+            Self::Violet => 3,
+            Self::Graphite => 4,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Blue,
+            2 => Self::Amber,
+            3 => Self::Violet,
+            4 => Self::Graphite,
+            _ => Self::Teal,
+        }
+    }
+
+    pub fn swatch_hex(self, dark: bool) -> u32 {
+        match (dark, self) {
+            (true, Self::Teal) => 0x4FDBC8,
+            (false, Self::Teal) => 0x006B5F,
+            (true, Self::Blue) => 0x60A5FA,
+            (false, Self::Blue) => 0x1D4ED8,
+            (true, Self::Amber) => 0xFBBF24,
+            (false, Self::Amber) => 0x9A4400,
+            (true, Self::Violet) => 0xC4B5FD,
+            (false, Self::Violet) => 0x6D28D9,
+            (true, Self::Graphite) => 0xD1D5DB,
+            (false, Self::Graphite) => 0x374151,
+        }
+    }
+
+    pub fn swatch_color(self, dark: bool) -> Hsla {
+        c(self.swatch_hex(dark))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RadiusStyle {
+    Sharp,
+    Default,
+    Rounded,
+}
+
+impl RadiusStyle {
+    pub const ALL: [Self; 3] = [Self::Sharp, Self::Default, Self::Rounded];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sharp => "sharp",
+            Self::Default => "default",
+            Self::Rounded => "rounded",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sharp => "锐利",
+            Self::Default => "默认",
+            Self::Rounded => "圆润",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "sharp" => Self::Sharp,
+            "rounded" => Self::Rounded,
+            _ => Self::Default,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Sharp => 0,
+            Self::Default => 1,
+            Self::Rounded => 2,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            0 => Self::Sharp,
+            2 => Self::Rounded,
+            _ => Self::Default,
+        }
+    }
+
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Sharp => 0.25,
+            Self::Default => 1.0,
+            Self::Rounded => 1.5,
+        }
+    }
+}
+
+static ACCENT_COLOR: AtomicU8 = AtomicU8::new(0);
+static RADIUS_STYLE: AtomicU8 = AtomicU8::new(1);
+static RAIL_EXPANDED: AtomicBool = AtomicBool::new(false);
+
+pub fn init_design_prefs(accent: AccentColor, radius: RadiusStyle, rail_expanded: bool) {
+    ACCENT_COLOR.store(accent.index() as u8, Ordering::Relaxed);
+    RADIUS_STYLE.store(radius.index() as u8, Ordering::Relaxed);
+    RAIL_EXPANDED.store(rail_expanded, Ordering::Relaxed);
+}
+
+pub fn current_accent() -> AccentColor {
+    AccentColor::from_index(ACCENT_COLOR.load(Ordering::Relaxed) as usize)
+}
+
+pub fn current_radius_style() -> RadiusStyle {
+    RadiusStyle::from_index(RADIUS_STYLE.load(Ordering::Relaxed) as usize)
+}
+
+pub fn radius_factor() -> f32 {
+    current_radius_style().factor()
+}
+
+pub fn rail_expanded() -> bool {
+    RAIL_EXPANDED.load(Ordering::Relaxed)
+}
+
+pub fn set_accent_color(accent: AccentColor, cx: &mut App) {
+    ACCENT_COLOR.store(accent.index() as u8, Ordering::Relaxed);
+    crate::prefs::update_prefs(|p| p.accent_color = accent.as_str().to_string());
+    apply_wake_theme(cx);
+    cx.refresh_windows();
+}
+
+pub fn set_radius_style(style: RadiusStyle, cx: &mut App) {
+    RADIUS_STYLE.store(style.index() as u8, Ordering::Relaxed);
+    crate::prefs::update_prefs(|p| p.radius_style = style.as_str().to_string());
+    apply_wake_theme(cx);
+    cx.refresh_windows();
+}
+
+pub fn set_rail_expanded(expanded: bool, cx: &mut App) {
+    RAIL_EXPANDED.store(expanded, Ordering::Relaxed);
+    crate::prefs::update_prefs(|p| p.rail_expanded = expanded);
+    cx.refresh_windows();
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearancePreference {
@@ -83,7 +277,8 @@ fn ca(hex: u32, a: f32) -> Hsla {
     col
 }
 
-/// Embed all Stitch Google Fonts and Material Symbols Outlined icon TTFs into GPUI.
+/// Embed Stitch Google Fonts (excluding the large CJK font) and Material Symbols Outlined icon TTFs.
+/// If a cached Noto Sans SC font exists on disk, load it immediately as well.
 pub fn load_embedded_fonts(cx: &mut App) {
     use std::borrow::Cow;
     let fonts: Vec<Cow<'static, [u8]>> = vec![
@@ -100,11 +295,22 @@ pub fn load_embedded_fonts(cx: &mut App) {
         Cow::Borrowed(include_bytes!(
             "../assets/fonts/MaterialSymbolsOutlined-Filled.ttf"
         )),
-        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansSC-VF.ttf")),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         eprintln!("Failed to register embedded Stitch fonts: {err}");
     }
+    if let Some(bytes) = crate::fonts::load_cached_cjk_font_bytes() {
+        register_cjk_font_bytes(bytes, cx);
+    }
+}
+
+/// Register downloaded Noto Sans SC font bytes dynamically and refresh all open windows.
+pub fn register_cjk_font_bytes(bytes: Vec<u8>, cx: &mut App) {
+    let fonts = vec![std::borrow::Cow::Owned(bytes)];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("Failed to register cached CJK font: {err}");
+    }
+    cx.refresh_windows();
 }
 
 /// Global UI font with Stitch `Radio Canada Big` primary family and explicit CJK fallbacks.
@@ -179,12 +385,47 @@ pub struct WorkbenchColors {
 }
 
 pub fn workbench(dark: bool) -> WorkbenchColors {
-    static DARK: LazyLock<WorkbenchColors> = LazyLock::new(|| build_workbench(true));
-    static LIGHT: LazyLock<WorkbenchColors> = LazyLock::new(|| build_workbench(false));
-    if dark { *DARK } else { *LIGHT }
+    static DARK: LazyLock<[WorkbenchColors; 5]> = LazyLock::new(|| {
+        [
+            build_workbench_for(true, AccentColor::Teal),
+            build_workbench_for(true, AccentColor::Blue),
+            build_workbench_for(true, AccentColor::Amber),
+            build_workbench_for(true, AccentColor::Violet),
+            build_workbench_for(true, AccentColor::Graphite),
+        ]
+    });
+    static LIGHT: LazyLock<[WorkbenchColors; 5]> = LazyLock::new(|| {
+        [
+            build_workbench_for(false, AccentColor::Teal),
+            build_workbench_for(false, AccentColor::Blue),
+            build_workbench_for(false, AccentColor::Amber),
+            build_workbench_for(false, AccentColor::Violet),
+            build_workbench_for(false, AccentColor::Graphite),
+        ]
+    });
+    let idx = current_accent().index();
+    if dark { DARK[idx] } else { LIGHT[idx] }
 }
 
-fn build_workbench(dark: bool) -> WorkbenchColors {
+fn accent_palette(dark: bool, accent: AccentColor) -> (Hsla, Hsla, Hsla, Hsla) {
+    let (primary, on_primary, container, on_container) = match (dark, accent) {
+        (true, AccentColor::Teal) => (0x4FDBC8, 0x003731, 0x14B8A6, 0x00423B),
+        (false, AccentColor::Teal) => (0x006B5F, 0xFFFFFF, 0x00574D, 0xFFFFFF),
+        (true, AccentColor::Blue) => (0x60A5FA, 0x06152E, 0x4C93F8, 0x06152E),
+        (false, AccentColor::Blue) => (0x1D4ED8, 0xFFFFFF, 0x1E40AF, 0xFFFFFF),
+        (true, AccentColor::Amber) => (0xFBBF24, 0x2B1900, 0xF59E0B, 0x2B1900),
+        (false, AccentColor::Amber) => (0x9A4400, 0xFFFFFF, 0x7C3600, 0xFFFFFF),
+        (true, AccentColor::Violet) => (0xC4B5FD, 0x1E0D42, 0xA78BFA, 0x1E0D42),
+        (false, AccentColor::Violet) => (0x6D28D9, 0xFFFFFF, 0x5B21B6, 0xFFFFFF),
+        (true, AccentColor::Graphite) => (0xD1D5DB, 0x111827, 0x9CA3AF, 0x111827),
+        (false, AccentColor::Graphite) => (0x374151, 0xFFFFFF, 0x1F2937, 0xFFFFFF),
+    };
+    (c(primary), c(on_primary), c(container), c(on_container))
+}
+
+fn build_workbench_for(dark: bool, accent: AccentColor) -> WorkbenchColors {
+    let (primary, on_primary, primary_container, on_primary_container) =
+        accent_palette(dark, accent);
     if dark {
         WorkbenchColors {
             surface: c(0x10141A),
@@ -193,10 +434,10 @@ fn build_workbench(dark: bool) -> WorkbenchColors {
             surface_container: c(0x1C2026),
             surface_high: c(0x262A31),
             surface_highest: c(0x31353C),
-            primary: c(0x4FDBC8),
-            on_primary: c(0x003731),
-            primary_container: c(0x14B8A6),
-            on_primary_container: c(0x00423B),
+            primary,
+            on_primary,
+            primary_container,
+            on_primary_container,
             secondary: c(0xFFB95F),
             on_secondary: c(0x472A00),
             error: c(0xFFB4AB),
@@ -221,10 +462,10 @@ fn build_workbench(dark: bool) -> WorkbenchColors {
             surface_container: c(0xEBEEF7),
             surface_high: c(0xE5E8F1),
             surface_highest: c(0xDFE2EB),
-            primary: c(0x006B5F),
-            on_primary: c(0xFFFFFF),
-            primary_container: c(0x00574D),
-            on_primary_container: c(0xFFFFFF),
+            primary,
+            on_primary,
+            primary_container,
+            on_primary_container,
             secondary: c(0x855300),
             on_secondary: c(0xFFFFFF),
             error: c(0xBA1A1A),
@@ -287,7 +528,7 @@ pub fn apply_wake_theme(cx: &mut App) {
     theme.popover = wb.surface_container;
     theme.popover_foreground = wb.on_surface;
     theme.input = wb.outline_variant;
-    theme.selection = ca(if dark { 0x4FDBC8 } else { 0x006B5F }, 0.28);
+    theme.selection = ca(current_accent().swatch_hex(dark), 0.28);
     theme.caret = wb.primary;
 
     theme.title_bar = wb.surface_lowest;
@@ -316,9 +557,9 @@ pub fn apply_wake_theme(cx: &mut App) {
     theme.mono_font_family = "Red Hat Mono".into();
     theme.font_size = crate::ui::zpx(13.);
     theme.mono_font_size = crate::ui::zpx(12.);
-    theme.radius = crate::ui::zpx(4.);
-    theme.radius_lg = crate::ui::zpx(12.);
-    theme.focus_ring = true;
+    theme.radius = crate::ui::RADIUS_DEFAULT.get();
+    theme.radius_lg = crate::ui::RADIUS_XL.get();
+    theme.focus_ring = false;
     theme.shadow = true;
 }
 
@@ -387,11 +628,21 @@ mod tests {
 
     #[test]
     fn dark_workbench_meets_wcag_aa_contrast() {
-        assert_wcag_aa("dark", build_workbench(true));
+        for accent in AccentColor::ALL {
+            assert_wcag_aa(
+                &format!("dark/{}", accent.as_str()),
+                build_workbench_for(true, accent),
+            );
+        }
     }
 
     #[test]
     fn light_workbench_meets_wcag_aa_contrast() {
-        assert_wcag_aa("light", build_workbench(false));
+        for accent in AccentColor::ALL {
+            assert_wcag_aa(
+                &format!("light/{}", accent.as_str()),
+                build_workbench_for(false, accent),
+            );
+        }
     }
 }

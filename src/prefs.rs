@@ -7,6 +7,9 @@ pub const DEFAULT_ZOOM: u16 = 100;
 #[serde(default)]
 pub struct AppPrefs {
     pub appearance: String,
+    pub accent_color: String,
+    pub radius_style: String,
+    pub rail_expanded: bool,
     pub ui_zoom: u16,
     pub list_collapsed: bool,
     pub inspector_open: bool,
@@ -23,6 +26,9 @@ impl Default for AppPrefs {
     fn default() -> Self {
         Self {
             appearance: "system".to_string(),
+            accent_color: "teal".to_string(),
+            radius_style: "default".to_string(),
+            rail_expanded: false,
             ui_zoom: DEFAULT_ZOOM,
             list_collapsed: false,
             inspector_open: true,
@@ -86,6 +92,9 @@ mod tests {
     fn default_prefs_match_wake_spec() {
         let p = AppPrefs::default();
         assert_eq!(p.appearance, "system");
+        assert_eq!(p.accent_color, "teal");
+        assert_eq!(p.radius_style, "default");
+        assert!(!p.rail_expanded);
         assert_eq!(p.ui_zoom, 100);
         assert!(!p.list_collapsed);
         assert!(p.inspector_open);
@@ -102,6 +111,9 @@ mod tests {
     fn deserialize_partial_json_uses_defaults() {
         let p: AppPrefs = serde_json::from_str(r#"{"appearance":"dark"}"#).unwrap();
         assert_eq!(p.appearance, "dark");
+        assert_eq!(p.accent_color, "teal");
+        assert_eq!(p.radius_style, "default");
+        assert!(!p.rail_expanded);
         assert_eq!(p.ui_zoom, 100);
         assert!(!p.list_collapsed);
         assert!(p.inspector_open);

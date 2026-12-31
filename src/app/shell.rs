@@ -1,15 +1,16 @@
 use super::*;
 use crate::theme;
 use crate::ui::{
-    BAND_HEIGHT, FONT_CAPTION, INSPECTOR_WIDTH, LIST_WIDTH, LIST_WIDTH_NARROW,
+    BAND_HEIGHT, FONT_CAPTION, FONT_ROW_TITLE, INSPECTOR_WIDTH, LIST_WIDTH, LIST_WIDTH_NARROW,
     LIST_WIDTH_WIRELESS, NARROW_WINDOW, RADIUS_LG, RAIL_BTN,
-    RAIL_WIDTH, SPACE_MD, SPACE_SM, SPACE_XS, focus_ring_shadow, is_activate_key, kbd_badge,
-    keyed_focus, ms_icon, ms_icon_filled, render_window_controls, shortcut_label, zpx,
+    RAIL_WIDTH, RAIL_WIDTH_EXPANDED, SPACE_MD, SPACE_SM, SPACE_XS, focus_ring_shadow,
+    is_activate_key, kbd_badge, keyed_focus, ms_icon, ms_icon_filled, render_window_controls,
+    shortcut_label, zpx,
 };
 use gpui_kit::{
-    AnyElement, InteractiveElement as _, KeyDownEvent, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, FontWeight, InteractiveElement as _, KeyDownEvent, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, prelude::FluentBuilder as _, px,
     component::{ActiveTheme as _, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex},
 };
 
@@ -54,9 +55,17 @@ impl QuickLinkApp {
         }
     }
 
+    fn active_rail_width() -> Pixels {
+        if theme::rail_expanded() {
+            RAIL_WIDTH_EXPANDED.get()
+        } else {
+            RAIL_WIDTH.get()
+        }
+    }
+
     pub(super) fn columns(&self) -> (Pixels, Pixels) {
         let zoom = crate::ui_zoom::factor();
-        let rail_w = RAIL_WIDTH.get();
+        let rail_w = Self::active_rail_width();
         let list_w = if self.active_nav == NavTab::Scrcpy {
             px(0.)
         } else {
@@ -335,30 +344,35 @@ impl QuickLinkApp {
     fn render_rail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ring = cx.theme().ring;
         let wb = theme::workbench(cx.theme().mode.is_dark());
-        let full = RAIL_WIDTH.get();
+        let expanded = theme::rail_expanded();
+        let full = Self::active_rail_width();
 
         let nav_items = [
             (
                 NavTab::Devices,
                 "smartphone",
+                "设备管理",
                 format!("设备管理  {}", shortcut_label("Ctrl+1")),
                 "rail-devices",
             ),
             (
                 NavTab::Wireless,
                 "wifi",
+                "无线调试",
                 format!("无线调试配对  {}", shortcut_label("Ctrl+2")),
                 "rail-wireless",
             ),
             (
                 NavTab::Apk,
                 "deployed_code",
+                "APK 安装",
                 format!("APK 快速安装  {}", shortcut_label("Ctrl+3")),
                 "rail-apk",
             ),
             (
                 NavTab::Scrcpy,
                 "tune",
+                "投屏参数",
                 format!("投屏参数  {}", shortcut_label("Ctrl+4")),
                 "rail-scrcpy",
             ),
@@ -380,15 +394,32 @@ impl QuickLinkApp {
 
         let (refresh_fh, refresh_focused) =
             keyed_focus("rail-refresh-focus", !refresh_busy, window, cx);
+        let refresh_icon = if refresh_busy {
+            Spinner::new()
+                .with_size(zpx(18.))
+                .color(wb.on_surface_variant)
+                .into_any_element()
+        } else {
+            ms_icon("refresh", 20.).into_any_element()
+        };
         let refresh_btn = div()
             .id("rail-refresh")
             .track_focus(&refresh_fh)
-            .size(RAIL_BTN)
             .flex_shrink_0()
             .rounded(RADIUS_LG)
             .flex()
             .items_center()
-            .justify_center()
+            .map(|el| {
+                if expanded {
+                    el.w_full()
+                        .h(zpx(36.))
+                        .px(SPACE_SM)
+                        .gap(SPACE_SM)
+                        .justify_start()
+                } else {
+                    el.size(RAIL_BTN).justify_center()
+                }
+            })
             .when(refresh_focused, |el| el.shadow(focus_ring_shadow(ring)))
             .text_color(if refresh_failed.is_some() && !refresh_busy {
                 wb.error
@@ -407,14 +438,18 @@ impl QuickLinkApp {
                         this.refresh_current_page(cx);
                     }))
             })
-            .tooltip(move |window, cx| Tooltip::new(refresh_tip.clone()).build(window, cx))
-            .child(if refresh_busy {
-                Spinner::new()
-                    .with_size(zpx(18.))
-                    .color(wb.on_surface_variant)
-                    .into_any_element()
-            } else {
-                ms_icon("refresh", 20.).into_any_element()
+            .when(!expanded, |el| {
+                el.tooltip(move |window, cx| Tooltip::new(refresh_tip.clone()).build(window, cx))
+            })
+            .child(refresh_icon)
+            .when(expanded, |el| {
+                el.child(
+                    div()
+                        .text_size(FONT_ROW_TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(if refresh_busy { "正在刷新" } else { "刷新" }),
+                )
             });
 
         let tools_dot = self.tools_need_attention();
@@ -425,16 +460,27 @@ impl QuickLinkApp {
             .id("rail-settings")
             .track_focus(&settings_fh)
             .relative()
-            .size(RAIL_BTN)
             .flex_shrink_0()
             .rounded(RADIUS_LG)
             .flex()
             .items_center()
-            .justify_center()
+            .map(|el| {
+                if expanded {
+                    el.w_full()
+                        .h(zpx(36.))
+                        .px(SPACE_SM)
+                        .gap(SPACE_SM)
+                        .justify_start()
+                } else {
+                    el.size(RAIL_BTN).justify_center()
+                }
+            })
             .when(settings_focused, |el| el.shadow(focus_ring_shadow(ring)))
             .text_color(wb.on_surface_variant)
             .hover(move |s| s.bg(wb.surface_high).text_color(wb.on_surface))
-            .tooltip(move |window, cx| Tooltip::new(settings_tip.clone()).build(window, cx))
+            .when(!expanded, |el| {
+                el.tooltip(move |window, cx| Tooltip::new(settings_tip.clone()).build(window, cx))
+            })
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if is_activate_key(ev) {
                     cx.stop_propagation();
@@ -459,20 +505,35 @@ impl QuickLinkApp {
                 settings_window::open_settings(tab, cx);
             }))
             .child(ms_icon("settings", 20.))
-            .when(tools_dot, |el| {
+            .when(expanded, |el| {
                 el.child(
                     div()
-                        .absolute()
-                        .top(zpx(7.))
-                        .right(zpx(7.))
-                        .size(zpx(6.))
-                        .rounded_full()
-                        .bg(wb.warning),
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(FONT_ROW_TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child("系统设置"),
                 )
+            })
+            .when(tools_dot, |el| {
+                if expanded {
+                    el.child(div().size(zpx(6.)).rounded_full().bg(wb.warning))
+                } else {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(zpx(7.))
+                            .right(zpx(7.))
+                            .size(zpx(6.))
+                            .rounded_full()
+                            .bg(wb.warning),
+                    )
+                }
             });
 
         let mut nav_els = Vec::with_capacity(nav_items.len());
-        for (tab, icon_name, tip, id) in nav_items {
+        for (tab, icon_name, label, tip, id) in nav_items {
             let active = self.active_nav == tab;
             let (nav_fh, nav_focused) =
                 keyed_focus(format!("rail-focus:{id}"), true, window, cx);
@@ -480,12 +541,21 @@ impl QuickLinkApp {
                 div()
                     .id(id)
                     .track_focus(&nav_fh)
-                    .size(RAIL_BTN)
                     .flex_shrink_0()
                     .rounded(RADIUS_LG)
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .map(|el| {
+                        if expanded {
+                            el.w_full()
+                                .h(zpx(36.))
+                                .px(SPACE_SM)
+                                .gap(SPACE_SM)
+                                .justify_start()
+                        } else {
+                            el.size(RAIL_BTN).justify_center()
+                        }
+                    })
                     .when(nav_focused, |el| el.shadow(focus_ring_shadow(ring)))
                     .map(|el| {
                         if active {
@@ -496,7 +566,9 @@ impl QuickLinkApp {
                             })
                         }
                     })
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .when(!expanded, |el| {
+                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
                     .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
                         if is_activate_key(ev) {
                             cx.stop_propagation();
@@ -512,6 +584,15 @@ impl QuickLinkApp {
                         ms_icon_filled(icon_name, 20.)
                     } else {
                         ms_icon(icon_name, 20.)
+                    })
+                    .when(expanded, |el| {
+                        el.child(
+                            div()
+                                .text_size(FONT_ROW_TITLE)
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(label),
+                        )
                     }),
             );
         }
@@ -523,13 +604,21 @@ impl QuickLinkApp {
             .bg(wb.surface_lowest)
             .border_r_1()
             .border_color(wb.outline_variant)
-            .items_center()
+            .when(expanded, |el| el.px(SPACE_SM))
+            .when(!expanded, |el| el.items_center())
             .justify_between()
             .py(SPACE_MD)
-            .child(v_flex().items_center().gap(SPACE_SM).children(nav_els))
             .child(
                 v_flex()
-                    .items_center()
+                    .when(expanded, |el| el.w_full())
+                    .when(!expanded, |el| el.items_center())
+                    .gap(SPACE_SM)
+                    .children(nav_els),
+            )
+            .child(
+                v_flex()
+                    .when(expanded, |el| el.w_full())
+                    .when(!expanded, |el| el.items_center())
                     .gap(SPACE_SM)
                     .child(refresh_btn)
                     .child(settings_btn),

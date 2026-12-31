@@ -4,6 +4,7 @@
 mod adb;
 mod app;
 mod downloader;
+mod fonts;
 mod mdns;
 mod mirror_hotkeys;
 mod prefs;
@@ -77,6 +78,11 @@ fn main() {
             let saved = prefs::load_prefs();
             ui_zoom::init(saved.ui_zoom);
             ui::init_reduced_motion(saved.reduced_motion);
+            theme::init_design_prefs(
+                theme::AccentColor::parse(&saved.accent_color),
+                theme::RadiusStyle::parse(&saved.radius_style),
+                saved.rail_expanded,
+            );
             let pref = theme::AppearancePreference::parse(&saved.appearance);
             theme::apply_appearance(pref, None, cx);
 

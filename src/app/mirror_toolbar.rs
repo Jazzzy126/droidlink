@@ -1,12 +1,12 @@
 use super::AppEvent;
 use crate::mirror_hotkeys::{MirrorHotkeyAction, MirrorHotkeyEvent};
-use crate::theme;
-use crate::ui::{RADIUS_LG, RADIUS_MD, ms_icon, zpx};
+use crate::theme::ActiveAntTheme as _;
+use crate::ui::{ms_icon, zpx};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TaskExt as _,
     TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
-    component::{ActiveTheme as _, v_flex},
+    component::v_flex,
     div, prelude::FluentBuilder as _, px, size,
 };
 use std::time::{Duration, Instant};
@@ -512,24 +512,25 @@ impl MirrorToolbarWindow {
         icon_name: &'static str,
         short_label: &'static str,
         action: MirrorHotkeyAction,
-        wb: &theme::WorkbenchColors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ant = cx.ant_theme();
         let active = self.is_flashing(id);
-        let hover_bg = wb.surface_high;
-        let active_bg = wb.primary_container;
+        let hover_bg = ant.alias.color_bg_text_hover;
+        let active_bg = ant.map.color_primary_bg;
         let icon_color = if active {
-            wb.on_primary_container
+            ant.map.color_primary_text
         } else {
-            wb.on_surface_variant
+            ant.map.color_text_secondary
         };
-        let active_fg = wb.on_surface;
+        let active_fg = ant.map.color_text;
+        let radius = ant.map.border_radius;
 
         v_flex()
             .id(id)
             .w(zpx(48.))
             .h(zpx(40.))
-            .rounded(RADIUS_MD)
+            .rounded(radius)
             .items_center()
             .justify_center()
             .gap(zpx(2.))
@@ -556,10 +557,16 @@ impl MirrorToolbarWindow {
 
 impl Render for MirrorToolbarWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wb = theme::workbench(cx.theme().mode.is_dark());
-        let divider = || div().w(zpx(32.)).h(px(1.)).my(zpx(2.)).bg(wb.outline_variant);
-        let err_hover_bg = wb.error_container;
-        let err_hover_fg = wb.on_error_container;
+        let ant = cx.ant_theme();
+        let split = ant.alias.color_split;
+        let border = ant.map.color_border_secondary;
+        let bg = ant.map.color_bg_container;
+        let radius_lg = ant.map.border_radius_lg;
+        let radius = ant.map.border_radius;
+        let err_hover_bg = ant.map.color_error_bg;
+        let err_hover_fg = ant.map.color_error_text;
+        let secondary_text = ant.map.color_text_secondary;
+        let divider = move || div().w(zpx(32.)).h(px(1.)).my(zpx(2.)).bg(split);
 
         v_flex()
             .size_full()
@@ -567,16 +574,15 @@ impl Render for MirrorToolbarWindow {
             .gap(zpx(2.))
             .items_center()
             .justify_center()
-            .rounded(RADIUS_LG)
-            .bg(wb.surface_low)
+            .rounded(radius_lg)
+            .bg(bg)
             .border_1()
-            .border_color(wb.outline_variant)
+            .border_color(border)
             .child(self.action_btn(
                 "tb-ss",
                 "photo_camera",
                 "截屏",
                 MirrorHotkeyAction::Screenshot,
-                &wb,
                 cx,
             ))
             .child(divider())
@@ -585,7 +591,6 @@ impl Render for MirrorToolbarWindow {
                 "power_settings_new",
                 "电源",
                 MirrorHotkeyAction::Power,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -593,7 +598,6 @@ impl Render for MirrorToolbarWindow {
                 "bedtime",
                 "息屏",
                 MirrorHotkeyAction::Sleep,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -601,7 +605,6 @@ impl Render for MirrorToolbarWindow {
                 "volume_up",
                 "音量+",
                 MirrorHotkeyAction::VolumeUp,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -609,7 +612,6 @@ impl Render for MirrorToolbarWindow {
                 "volume_down",
                 "音量-",
                 MirrorHotkeyAction::VolumeDown,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -617,7 +619,6 @@ impl Render for MirrorToolbarWindow {
                 "volume_off",
                 "静音",
                 MirrorHotkeyAction::VolumeMute,
-                &wb,
                 cx,
             ))
             .child(divider())
@@ -626,7 +627,6 @@ impl Render for MirrorToolbarWindow {
                 "arrow_back",
                 "返回",
                 MirrorHotkeyAction::Back,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -634,7 +634,6 @@ impl Render for MirrorToolbarWindow {
                 "home",
                 "主页",
                 MirrorHotkeyAction::Home,
-                &wb,
                 cx,
             ))
             .child(self.action_btn(
@@ -642,7 +641,6 @@ impl Render for MirrorToolbarWindow {
                 "crop_square",
                 "任务",
                 MirrorHotkeyAction::Recents,
-                &wb,
                 cx,
             ))
             .child(divider())
@@ -651,7 +649,7 @@ impl Render for MirrorToolbarWindow {
                     .id("tb-stop")
                     .w(zpx(48.))
                     .h(zpx(40.))
-                    .rounded(RADIUS_MD)
+                    .rounded(radius)
                     .items_center()
                     .justify_center()
                     .gap(zpx(2.))
@@ -661,12 +659,12 @@ impl Render for MirrorToolbarWindow {
                             .event_tx
                             .send(AppEvent::StopMirrorRequested(this.serial.clone()));
                     }))
-                    .child(ms_icon("close", 16.).text_color(wb.on_surface_variant))
+                    .child(ms_icon("close", 16.).text_color(secondary_text))
                     .child(
                         div()
                             .text_size(zpx(11.))
                             .line_height(zpx(13.))
-                            .text_color(wb.on_surface_variant)
+                            .text_color(secondary_text)
                             .child("关闭"),
                     ),
             )

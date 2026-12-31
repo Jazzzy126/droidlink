@@ -1,22 +1,16 @@
 use super::*;
 use crate::adb;
 use crate::mdns::{self, MdnsServiceKind};
-use crate::theme;
+use crate::theme::{self, ActiveAntTheme as _};
 use crate::ui::{
-    CONTENT_MAX_W_NARROW, FONT_BODY, FONT_CAPTION, FONT_LABEL, FONT_ROW_TITLE, FONT_TITLE,
-    ICON_TEXT_GAP, RADIUS_DEFAULT, RADIUS_LG, RADIUS_MD, RADIUS_XL, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SUBHEADER_HEIGHT, WakeBtnStyle,
-    focus_ring_shadow, is_activate_key, keyed_focus, ms_icon, segment_on_shadow, wake_btn,
-    wake_btn_loading, wake_input, zpx,
+    AntButton, AntEmpty, AntSegmented, ant_input, focus_ring_shadow, is_activate_key,
+    keyed_focus, ms_icon, zpx,
 };
 use gpui_kit::{
-    AnyElement, Bounds, FontWeight, InteractiveElement as _, KeyDownEvent, MouseButton,
+    AnyElement, Bounds, FontWeight, InteractiveElement as _, KeyDownEvent,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill,
     point, prelude::FluentBuilder as _, px, rgb, size,
-    component::{
-        ActiveTheme as _, Sizable as _, h_flex, scroll::ScrollableElement as _,
-        spinner::Spinner, v_flex,
-    },
+    component::{Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex},
 };
 
 impl QuickLinkApp {
@@ -76,94 +70,58 @@ impl QuickLinkApp {
 
     pub(super) fn render_wireless_topbar_controls(
         &self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<AnyElement>) {
-        let ring = cx.theme().ring;
-        let dark = cx.theme().mode.is_dark();
-        let wb = theme::workbench(dark);
-        let tabs = [
-            (WirelessTab::Code, "配对码"),
-            (WirelessTab::Qr, "扫码 QR"),
-            (WirelessTab::Connect, "手动连接"),
-        ];
-
-        let focus_states: Vec<_> = tabs
-            .iter()
-            .map(|(tab, _)| keyed_focus(format!("wl-seg-focus:{}", tab.index()), true, window, cx))
-            .collect();
-
-        let segmented = h_flex()
-            .h(zpx(32.))
-            .p(zpx(3.))
-            .rounded(RADIUS_LG)
-            .bg(wb.surface_low)
-            .border_1()
-            .border_color(wb.outline_variant)
+        let ant = cx.ant_theme();
+        let center = h_flex()
             .items_center()
-            .gap(zpx(2.))
-            .flex_shrink_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(tabs.into_iter().enumerate().map(|(i, (tab, label))| {
-                let active = self.wireless_tab == tab;
-                let (seg_fh, seg_focused) = focus_states[i].clone();
-                h_flex()
-                    .id(("wl-seg", tab.index()))
-                    .track_focus(&seg_fh)
-                    .h(zpx(24.))
-                    .px(SPACE_MD)
-                    .rounded(RADIUS_DEFAULT)
-                    .items_center()
-                    .justify_center()
-                    .text_size(FONT_CAPTION)
-                    .when(seg_focused, |el| el.shadow(focus_ring_shadow(ring)))
-                    .font_weight(if active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .map(|el| {
-                        if active {
-                            el.bg(if dark {
-                                wb.surface_high
-                            } else {
-                                wb.surface_lowest
-                            })
-                            .shadow(segment_on_shadow(dark))
-                            .text_color(wb.on_surface)
-                        } else {
-                            el.text_color(wb.on_surface_variant)
-                                .hover(move |s| s.text_color(wb.on_surface))
-                        }
-                    })
-                    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
-                        if is_activate_key(ev) {
-                            cx.stop_propagation();
-                            this.wireless_tab = tab;
-                            this.pair_error = None;
-                            this.connect_error = None;
-                            if tab == WirelessTab::Qr && this.qr_session.is_none() {
-                                this.qr_session =
-                                    Some(mdns::create_qr_session(&this.mdns_state));
-                            }
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.wireless_tab = tab;
-                        this.pair_error = None;
-                        this.connect_error = None;
-                        if tab == WirelessTab::Qr && this.qr_session.is_none() {
-                            this.qr_session =
-                                Some(mdns::create_qr_session(&this.mdns_state));
-                        }
-                        cx.notify();
-                    }))
-                    .child(label)
-            }));
+            .gap(ant.map.size_xs)
+            .child(ms_icon("wifi", 16.).text_color(ant.map.color_primary))
+            .child(
+                div()
+                    .text_size(ant.map.font_size)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ant.map.color_text)
+                    .child("无线调试"),
+            )
+            .into_any_element();
+        (center, None)
+    }
 
-        (segmented.into_any_element(), None)
+    fn render_wireless_segment_tabs(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = [
+            (WirelessTab::Code, "lock", "配对码"),
+            (WirelessTab::Qr, "qr_code_2", "扫码 QR"),
+            (WirelessTab::Connect, "link", "手动连接"),
+        ];
+        let weak = cx.weak_entity();
+        let segmented = AntSegmented::new(
+            "wl-seg",
+            &tabs,
+            self.wireless_tab,
+            self.wireless_tab_pos_now(),
+            96.,
+        )
+        .on_select(move |tab, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.set_wireless_tab(tab, cx));
+        });
+
+        let ant = cx.ant_theme();
+        h_flex()
+            .w_full()
+            .h(ant.components.layout.subheader_height)
+            .flex_shrink_0()
+            .px(ant.map.size_lg)
+            .border_b_1()
+            .border_color(ant.alias.color_split)
+            .items_center()
+            .child(segmented)
+            .into_any_element()
     }
 
     pub(super) fn render_mdns_card(
@@ -171,11 +129,13 @@ impl QuickLinkApp {
         id_prefix: &'static str,
         idx: usize,
         d: DiscoveredMdnsDevice,
-        wb: theme::WorkbenchColors,
+        ant: &theme::AntTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ring = cx.theme().ring;
+        let map = ant.map;
+        let alias = ant.alias;
+        let ring = map.color_primary;
         let is_pair = d.service_kind == MdnsServiceKind::Pairing;
         let addr = d.address.clone();
         let addr_key = d.address.clone();
@@ -188,16 +148,24 @@ impl QuickLinkApp {
             .id((id_prefix, idx))
             .track_focus(&card_fh)
             .w_full()
-            .p(SPACE_SM)
-            .rounded(RADIUS_XL)
-            .bg(wb.surface_low)
+            .h(zpx(64.))
+            .flex_shrink_0()
+            .px(map.size_sm)
+            .py(zpx(10.))
+            .justify_center()
+            .rounded(map.border_radius_lg)
+            .bg(map.color_bg_container)
             .border_1()
-            .border_color(wb.outline_variant)
-            .gap(SPACE_XS)
+            .border_color(map.color_border_secondary)
+            .gap(map.size_xxs)
             .when(card_focused, |el| el.shadow(focus_ring_shadow(ring)))
             .when(!is_pair && any_connecting && !connecting, |el| el.opacity(0.6))
             .when(interactive, |el| {
-                el.hover(move |s| s.bg(wb.surface_high).border_color(wb.primary))
+                el.cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(alias.control_item_bg_hover)
+                            .border_color(map.color_primary_border)
+                    })
                     .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                         if !is_activate_key(ev) {
                             return;
@@ -207,8 +175,7 @@ impl QuickLinkApp {
                             this.pair_address_input.update(cx, |input, cx| {
                                 input.set_value(addr_key.clone(), window, cx);
                             });
-                            this.pair_error = None;
-                            this.wireless_tab = WirelessTab::Code;
+                            this.set_wireless_tab(WirelessTab::Code, cx);
                             this.active_nav = NavTab::Wireless;
                             cx.notify();
                         } else if this.mdns_connecting_addr.is_none() {
@@ -232,8 +199,7 @@ impl QuickLinkApp {
                             this.pair_address_input.update(cx, |input, cx| {
                                 input.set_value(addr.clone(), window, cx);
                             });
-                            this.pair_error = None;
-                            this.wireless_tab = WirelessTab::Code;
+                            this.set_wireless_tab(WirelessTab::Code, cx);
                             this.active_nav = NavTab::Wireless;
                             cx.notify();
                         } else {
@@ -261,29 +227,29 @@ impl QuickLinkApp {
                     .w_full()
                     .items_center()
                     .justify_between()
-                    .gap(SPACE_SM)
+                    .gap(map.size_xs)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_family(theme::mono_font())
-                            .text_size(FONT_CAPTION)
+                            .text_size(map.font_size_sm)
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(wb.on_surface)
+                            .text_color(map.color_text)
                             .child(d.address),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(FONT_LABEL)
+                            .text_size(map.font_size_sm)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if connecting {
-                                wb.on_surface_variant
+                                map.color_text_tertiary
                             } else if is_pair {
-                                wb.secondary
+                                map.color_warning_text
                             } else {
-                                wb.primary
+                                map.color_primary_text
                             })
                             .child(if connecting {
                                 "连接中"
@@ -298,16 +264,16 @@ impl QuickLinkApp {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(ICON_TEXT_GAP)
-                    .child(ms_icon("wifi", 14.).text_color(wb.on_surface_variant))
+                    .gap(zpx(6.))
+                    .child(ms_icon("wifi", 14.).text_color(alias.color_icon))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_family(theme::mono_font())
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.on_surface_variant)
+                            .text_size(map.font_size_sm)
+                            .text_color(map.color_text_secondary)
                             .child(d.instance_name),
                     ),
             )
@@ -319,43 +285,48 @@ impl QuickLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let wb = theme::workbench(cx.theme().mode.is_dark());
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let layout = ant.components.layout;
         let mdns_list = self.mdns_devices.clone();
 
         let header = h_flex()
             .w_full()
-            .h(SUBHEADER_HEIGHT)
+            .h(layout.subheader_height)
             .flex_shrink_0()
-            .px(SPACE_MD)
+            .px(map.size_sm)
+            .border_b_1()
+            .border_color(alias.color_split)
             .items_center()
             .justify_between()
             .child(
                 h_flex()
                     .items_center()
-                    .gap(SPACE_SM)
+                    .gap(map.size_xs)
                     .child(
                         div()
-                            .text_size(FONT_BODY)
+                            .text_size(map.font_size)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(wb.on_surface)
+                            .text_color(map.color_text)
                             .child("局域网发现"),
                     )
                     .child(
                         div()
                             .px(zpx(6.))
                             .py(zpx(1.))
-                            .rounded(RADIUS_DEFAULT)
-                            .bg(wb.surface_high)
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.on_surface_variant)
+                            .rounded(map.border_radius_xs)
+                            .bg(map.color_fill_tertiary)
+                            .text_size(map.font_size_sm)
+                            .text_color(map.color_text_secondary)
                             .child(mdns_list.len().to_string()),
                     ),
             )
             .child(
                 div()
-                    .text_size(FONT_LABEL)
+                    .text_size(map.font_size_sm)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(wb.success)
+                    .text_color(map.color_success)
                     .child("mDNS 监听中"),
             );
 
@@ -363,34 +334,34 @@ impl QuickLinkApp {
             v_flex()
                 .w_full()
                 .py(zpx(40.))
-                .px(SPACE_MD)
+                .px(map.size_sm)
                 .items_center()
-                .gap(SPACE_SM)
-                .child(Spinner::new().with_size(zpx(16.)).color(wb.on_surface_variant))
+                .gap(map.size_xs)
+                .child(Spinner::new().with_size(zpx(16.)).color(map.color_text_tertiary))
                 .child(
                     div()
-                        .text_size(FONT_CAPTION)
-                        .text_color(wb.on_surface_variant)
+                        .text_size(map.font_size_sm)
+                        .text_color(map.color_text_secondary)
                         .child("正在监听局域网设备"),
                 )
                 .child(
                     div()
-                        .text_size(FONT_LABEL)
-                        .text_color(wb.outline)
+                        .text_size(map.font_size_sm)
+                        .text_color(map.color_text_tertiary)
                         .child("_adb-tls-pairing / _adb-tls-connect"),
                 )
                 .into_any_element()
         } else {
             v_flex()
                 .w_full()
-                .px(SPACE_MD)
-                .gap(SPACE_SM)
+                .px(map.size_sm)
+                .gap(map.size_xs)
                 .children(
                     mdns_list
                         .into_iter()
                         .enumerate()
                         .map(|(idx, d)| {
-                            self.render_mdns_card("wl-mdns-row", idx, d, wb, window, cx)
+                            self.render_mdns_card("wl-mdns-row", idx, d, &ant, window, cx)
                         }),
                 )
                 .into_any_element()
@@ -406,50 +377,53 @@ impl QuickLinkApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(v_flex().w_full().pb(SPACE_MD).child(body)),
+                    .child(v_flex().w_full().pt(map.size_sm).pb(map.size_sm).child(body)),
             )
             .into_any_element()
     }
 
     pub(super) fn render_wireless_pane(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
+        let seg_bar = self.render_wireless_segment_tabs(window, cx);
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let layout = ant.components.layout;
 
         let form: AnyElement = match self.wireless_tab {
             WirelessTab::Code => v_flex()
                 .w_full()
-                .gap(SPACE_LG)
+                .gap(map.size)
                 .child(
                     v_flex()
-                        .gap(SPACE_XS)
+                        .gap(map.size_xxs)
                         .child(
                             div()
                                 .font_family(theme::headline_font())
-                                .text_size(FONT_TITLE)
+                                .text_size(map.font_size_xl)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(wb.on_surface)
+                                .text_color(map.color_text)
                                 .child("使用配对码配对"),
                         )
                         .child(
                             div()
-                                .text_size(FONT_ROW_TITLE)
-                                .text_color(wb.on_surface_variant)
+                                .text_size(map.font_size)
+                                .text_color(map.color_text_secondary)
                                 .child("在手机「开发者选项 → 无线调试 → 使用配对码配对设备」中查看 IP:端口 与 6 位配对码。"),
                         ),
                 )
                 .child(
                     v_flex()
                         .w_full()
-                        .p(SPACE_LG)
-                        .rounded(RADIUS_XL)
-                        .bg(wb.surface_low)
+                        .p(map.size)
+                        .rounded(map.border_radius_lg)
+                        .bg(map.color_bg_container)
                         .border_1()
-                        .border_color(wb.outline_variant)
-                        .gap(SPACE_LG)
+                        .border_color(map.color_border_secondary)
+                        .gap(map.size)
                         .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
                             if ev.keystroke.key.as_str() == "enter" {
                                 this.submit_pair(cx);
@@ -458,230 +432,217 @@ impl QuickLinkApp {
                         .child(
                             h_flex()
                                 .w_full()
-                                .gap(SPACE_LG)
+                                .gap(map.size)
                                 .items_end()
                                 .child(
                                     v_flex()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap(SPACE_XS)
+                                        .gap(map.size_xxs)
                                         .child(
                                             div()
-                                                .text_size(FONT_CAPTION)
+                                                .text_size(map.font_size_sm)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(wb.on_surface_variant)
+                                                .text_color(map.color_text_secondary)
                                                 .child("配对地址 (IP:端口)"),
                                         )
-                                        .child(wake_input(&self.pair_address_input)),
+                                        .child(ant_input(&self.pair_address_input, cx)),
                                 )
                                 .child(
                                     v_flex()
                                         .w(zpx(180.))
-                                        .gap(SPACE_XS)
+                                        .gap(map.size_xxs)
                                         .child(
                                             div()
-                                                .text_size(FONT_CAPTION)
+                                                .text_size(map.font_size_sm)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(wb.on_surface_variant)
+                                                .text_color(map.color_text_secondary)
                                                 .child("6 位配对码"),
                                         )
-                                        .child(wake_input(&self.pair_code_input)),
+                                        .child(ant_input(&self.pair_code_input, cx)),
                                 ),
                         )
                         .when_some(self.pair_error.clone(), |el, err| {
                             el.child(
                                 div()
-                                    .text_size(FONT_CAPTION)
-                                    .text_color(wb.error)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_error_text)
                                     .child(err),
                             )
                         })
                         .child(
                             h_flex()
-                                .pt(SPACE_MD)
+                                .pt(map.size_sm)
                                 .border_t_1()
-                                .border_color(wb.outline_variant)
+                                .border_color(alias.color_split)
                                 .justify_end()
-                                .child(wake_btn_loading(
-                                    "do-pair",
-                                    Some("check"),
-                                    if self.pair_busy {
-                                        "正在配对"
-                                    } else {
-                                        "执行配对"
-                                    },
-                                    WakeBtnStyle::Primary,
-                                    self.pair_busy,
-                                    self.pair_busy,
-                                    cx.listener(|this, _, _, cx| {
+                                .child(
+                                    AntButton::new(
+                                        "do-pair",
+                                        if self.pair_busy {
+                                            "正在配对"
+                                        } else {
+                                            "执行配对"
+                                        },
+                                    )
+                                    .icon("check")
+                                    .primary()
+                                    .loading(self.pair_busy)
+                                    .disabled(self.pair_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_pair(cx);
-                                    }),
-                                    theme,
-                                )),
+                                    })),
+                                ),
                         ),
                 )
                 .into_any_element(),
             WirelessTab::Qr => {
                 let info_banner = h_flex()
                     .w_full()
-                    .p(SPACE_MD)
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .p(map.size_sm)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_info_bg)
                     .border_1()
-                    .border_color(wb.info)
+                    .border_color(map.color_info_border)
                     .items_center()
-                    .gap(SPACE_SM)
-                    .child(ms_icon("info", 18.).text_color(wb.info))
+                    .gap(map.size_xs)
+                    .child(ms_icon("info", 18.).text_color(map.color_info))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(FONT_ROW_TITLE)
-                            .text_color(wb.on_surface)
+                            .text_size(map.font_size)
+                            .text_color(map.color_text)
                             .child("请确保电脑与手机在同一局域网，且防火墙未拦截 mDNS (UDP 5353)。"),
                     );
 
                 let qr_card = match self.qr_session.clone() {
                     Some(session) => h_flex()
                         .w_full()
-                        .p(SPACE_LG)
-                        .rounded(RADIUS_XL)
-                        .bg(wb.surface_low)
+                        .p(map.size)
+                        .rounded(map.border_radius_lg)
+                        .bg(map.color_bg_container)
                         .border_1()
-                        .border_color(wb.outline_variant)
-                        .gap(SPACE_XL)
+                        .border_color(map.color_border_secondary)
+                        .gap(map.size_lg)
                         .items_center()
                         .child(
                             div()
-                                .p(SPACE_MD)
-                                .rounded(RADIUS_MD)
+                                .p(map.size_sm)
+                                .rounded(map.border_radius)
                                 .bg(rgb(0xffffff))
-                                .border_1()
-                                .border_color(wb.outline_variant)
                                 .child(render_qr_code(
                                     session.qr_width,
                                     session.qr_modules,
                                     136.,
+                                    map.border_radius,
                                 )),
                         )
                         .child(
                             v_flex()
                                 .flex_1()
-                                .gap(SPACE_MD)
+                                .gap(map.size_sm)
                                 .child(
                                     v_flex()
-                                        .gap(SPACE_SM)
+                                        .gap(map.size_xs)
                                         .child(qr_meta_row(
                                             "状态",
                                             "等待手机扫码",
-                                            wb.secondary,
-                                            wb.on_surface_variant,
+                                            map.color_warning_text,
+                                            map.color_text_secondary,
+                                            map.font_size_sm,
+                                            map.font_size,
                                         ))
                                         .child(qr_meta_row(
                                             "服务名",
                                             &session.service_name,
-                                            wb.on_surface,
-                                            wb.on_surface_variant,
+                                            map.color_text,
+                                            map.color_text_secondary,
+                                            map.font_size_sm,
+                                            map.font_size,
                                         ))
                                         .child(qr_meta_row(
                                             "配对密码",
                                             &session.password,
-                                            wb.on_surface,
-                                            wb.on_surface_variant,
+                                            map.color_text,
+                                            map.color_text_secondary,
+                                            map.font_size_sm,
+                                            map.font_size,
                                         )),
                                 )
-                                .child(h_flex().child(wake_btn(
-                                    "gen-qr",
-                                    Some("qr_code_scanner"),
-                                    "生成 / 刷新配对二维码",
-                                    WakeBtnStyle::Subtle,
-                                    false,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.qr_session =
-                                            Some(mdns::create_qr_session(&this.mdns_state));
-                                        cx.notify();
-                                    }),
-                                    theme,
-                                ))),
+                                .child(
+                                    h_flex().child(
+                                        AntButton::new("gen-qr", "生成 / 刷新配对二维码")
+                                            .icon("qr_code_scanner")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.qr_session =
+                                                    Some(mdns::create_qr_session(&this.mdns_state));
+                                                cx.notify();
+                                            })),
+                                    ),
+                                ),
                         )
                         .into_any_element(),
-                    None => v_flex()
-                        .w_full()
-                        .p(SPACE_XL)
-                        .rounded(RADIUS_XL)
-                        .bg(wb.surface_low)
-                        .border_1()
-                        .border_color(wb.outline_variant)
-                        .items_center()
-                        .gap(SPACE_MD)
-                        .child(
-                            div()
-                                .size(zpx(48.))
-                                .rounded(RADIUS_MD)
-                                .bg(wb.surface_high)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(ms_icon("qr_code_2", 28.).text_color(wb.primary)),
-                        )
-                        .child(
-                            div()
-                                .text_size(FONT_CAPTION)
-                                .text_color(wb.on_surface_variant)
-                                .child("点击下方按钮生成配对二维码，使用 Android 手机「无线调试 → 使用二维码配对」扫描"),
-                        )
-                        .child(wake_btn(
-                            "gen-qr",
-                            Some("qr_code_scanner"),
-                            "生成 / 刷新配对二维码",
-                            WakeBtnStyle::Primary,
-                            false,
-                            cx.listener(|this, _, _, cx| {
+                    None => {
+                        let action = AntButton::new("gen-qr", "生成 / 刷新配对二维码")
+                            .icon("qr_code_scanner")
+                            .primary()
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.qr_session =
                                     Some(mdns::create_qr_session(&this.mdns_state));
                                 cx.notify();
-                            }),
-                            theme,
-                        ))
-                        .into_any_element(),
+                            }));
+                        div()
+                            .w_full()
+                            .rounded(map.border_radius_lg)
+                            .bg(map.color_bg_container)
+                            .border_1()
+                            .border_color(map.color_border_secondary)
+                            .child(
+                                AntEmpty::new("qr_code_2", "生成配对二维码")
+                                    .description("使用 Android 手机「无线调试 → 使用二维码配对」扫描")
+                                    .action(action),
+                            )
+                            .into_any_element()
+                    }
                 };
 
                 v_flex()
                     .w_full()
-                    .gap(SPACE_LG)
+                    .gap(map.size)
                     .child(info_banner)
                     .child(qr_card)
                     .into_any_element()
             }
             WirelessTab::Connect => v_flex()
                 .w_full()
-                .gap(SPACE_LG)
+                .gap(map.size)
                 .child(
                     v_flex()
-                        .gap(SPACE_XS)
+                        .gap(map.size_xxs)
                         .child(
                             div()
                                 .font_family(theme::headline_font())
-                                .text_size(FONT_TITLE)
+                                .text_size(map.font_size_xl)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(wb.on_surface)
+                                .text_color(map.color_text)
                                 .child("手动连接设备"),
                         )
                         .child(
                             div()
-                                .text_size(FONT_ROW_TITLE)
-                                .text_color(wb.on_surface_variant)
+                                .text_size(map.font_size)
+                                .text_color(map.color_text_secondary)
                                 .child("输入手机「无线调试」页面显示的 IP:端口（或 USB 开启 tcpip 后的 IP:5555）。"),
                         ),
                 )
                 .child(
                     v_flex()
                         .w_full()
-                        .p(SPACE_LG)
-                        .rounded(RADIUS_XL)
-                        .bg(wb.surface_low)
+                        .p(map.size)
+                        .rounded(map.border_radius_lg)
+                        .bg(map.color_bg_container)
                         .border_1()
-                        .border_color(wb.outline_variant)
-                        .gap(SPACE_SM)
+                        .border_color(map.color_border_secondary)
+                        .gap(map.size_xs)
                         .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
                             if ev.keystroke.key.as_str() == "enter" {
                                 this.submit_connect(cx);
@@ -690,44 +651,45 @@ impl QuickLinkApp {
                         .child(
                             h_flex()
                                 .w_full()
-                                .gap(SPACE_MD)
+                                .gap(map.size_sm)
                                 .items_end()
                                 .child(
                                     v_flex()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap(SPACE_XS)
+                                        .gap(map.size_xxs)
                                         .child(
                                             div()
-                                                .text_size(FONT_CAPTION)
+                                                .text_size(map.font_size_sm)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(wb.on_surface_variant)
+                                                .text_color(map.color_text_secondary)
                                                 .child("连接地址 (IP:端口)"),
                                         )
-                                        .child(wake_input(&self.connect_address_input)),
+                                        .child(ant_input(&self.connect_address_input, cx)),
                                 )
-                                .child(wake_btn_loading(
-                                    "do-connect",
-                                    Some("wifi"),
-                                    if self.connect_busy {
-                                        "正在连接"
-                                    } else {
-                                        "连接设备"
-                                    },
-                                    WakeBtnStyle::Primary,
-                                    self.connect_busy,
-                                    self.connect_busy,
-                                    cx.listener(|this, _, _, cx| {
+                                .child(
+                                    AntButton::new(
+                                        "do-connect",
+                                        if self.connect_busy {
+                                            "正在连接"
+                                        } else {
+                                            "连接设备"
+                                        },
+                                    )
+                                    .icon("wifi")
+                                    .primary()
+                                    .loading(self.connect_busy)
+                                    .disabled(self.connect_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_connect(cx);
-                                    }),
-                                    theme,
-                                )),
+                                    })),
+                                ),
                         )
                         .when_some(self.connect_error.clone(), |el, err| {
                             el.child(
                                 div()
-                                    .text_size(FONT_CAPTION)
-                                    .text_color(wb.error)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_error_text)
                                     .child(err),
                             )
                         }),
@@ -735,7 +697,7 @@ impl QuickLinkApp {
                 .into_any_element(),
         };
 
-        div()
+        let scroll_area = div()
             .id("wireless-pane-scroll")
             .flex_1()
             .min_h_0()
@@ -744,15 +706,22 @@ impl QuickLinkApp {
             .child(
                 v_flex()
                     .w_full()
-                    .p(SPACE_XXL)
+                    .px(map.size_lg)
+                    .py(map.size)
                     .child(
                         v_flex()
                             .w_full()
-                            .max_w(CONTENT_MAX_W_NARROW)
-                            .gap(SPACE_LG)
+                            .max_w(layout.content_max_w_narrow)
+                            .gap(map.size)
                             .child(form),
                     ),
-            )
+            );
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(seg_bar)
+            .child(scroll_area)
             .into_any_element()
     }
 }
@@ -762,21 +731,23 @@ fn qr_meta_row(
     val: &str,
     val_color: gpui_kit::Hsla,
     muted_fg: gpui_kit::Hsla,
+    label_size: Pixels,
+    val_size: Pixels,
 ) -> AnyElement {
     h_flex()
-        .gap(SPACE_MD)
+        .gap(zpx(12.))
         .items_center()
         .child(
             div()
                 .w(zpx(64.))
-                .text_size(FONT_CAPTION)
+                .text_size(label_size)
                 .text_color(muted_fg)
                 .child(label.to_string()),
         )
         .child(
             div()
                 .font_family(theme::mono_font())
-                .text_size(FONT_ROW_TITLE)
+                .text_size(val_size)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(val_color)
                 .child(val.to_string()),
@@ -784,7 +755,12 @@ fn qr_meta_row(
         .into_any_element()
 }
 
-fn render_qr_code(width: usize, modules: Vec<bool>, box_size: f32) -> impl IntoElement {
+fn render_qr_code(
+    width: usize,
+    modules: Vec<bool>,
+    box_size: f32,
+    radius: Pixels,
+) -> impl IntoElement {
     let scaled = box_size * crate::ui_zoom::factor();
     canvas(
         move |_bounds, _window, _cx| (width, modules),
@@ -813,6 +789,6 @@ fn render_qr_code(width: usize, modules: Vec<bool>, box_size: f32) -> impl IntoE
         },
     )
     .size(px(scaled))
-    .rounded(RADIUS_MD)
+    .rounded(radius)
     .flex_shrink_0()
 }

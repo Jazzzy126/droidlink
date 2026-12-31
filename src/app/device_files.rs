@@ -1,16 +1,15 @@
 use super::format::{fmt_bytes, parent_remote_dir};
 use super::*;
-use crate::theme;
+use crate::theme::{self, ActiveAntTheme as _};
 use crate::tools::{self, RemoteFileEntry};
 use crate::ui::{
-    FONT_CAPTION, FONT_ROW_TITLE, ICON_TEXT_GAP, RADIUS_MD, RADIUS_XL, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XL, SPACE_XS, WakeBtnStyle, chip_btn, is_activate_key, keyed_focus, ms_icon,
-    wake_btn, wake_btn_loading, wake_btn_xs, wake_input_sm, zpx,
+    AntButton, AntChip, AntEmpty, ButtonSize, ButtonVariant, ant_input, focus_ring_shadow,
+    is_activate_key, keyed_focus, ms_icon, zpx,
 };
 use gpui_kit::{
     AnyElement, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    component::{ActiveTheme as _, Sizable as _, h_flex, input::Input, spinner::Spinner, v_flex},
+    component::{Sizable as _, h_flex, input::Input, spinner::Spinner, v_flex},
 };
 use std::cmp::Ordering;
 
@@ -28,7 +27,6 @@ pub(super) fn filter_and_sort_files(
         .collect();
 
     out.sort_by(|a, b| {
-        // Directories always appear before files regardless of sort direction.
         match (a.is_dir, b.is_dir) {
             (true, false) => return Ordering::Less,
             (false, true) => return Ordering::Greater,
@@ -71,43 +69,41 @@ impl QuickLinkApp {
             keyed_focus("file-sort-focus:file-sort-size", true, window, cx),
             keyed_focus("file-sort-focus:file-sort-mod", true, window, cx),
         ];
-        let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
-        let ring = theme.ring;
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let ring = map.color_primary;
         let serial = dev.serial.clone();
         let is_ready = dev.state == "device";
 
         let toolbar = h_flex()
             .w_full()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .items_center()
-            .child(wake_btn(
-                "files-up",
-                Some("chevron_left"),
-                "上级",
-                WakeBtnStyle::Subtle,
-                !is_ready,
-                cx.listener({
-                    let s = serial.clone();
-                    move |this, _, _, cx| {
-                        let parent = parent_remote_dir(&this.remote_dir);
-                        this.load_remote_files(&s, &parent);
-                        cx.notify();
-                    }
-                }),
-                theme,
-            ))
+            .child(
+                AntButton::new("files-up", "上级")
+                    .icon("chevron_left")
+                    .disabled(!is_ready)
+                    .on_click(cx.listener({
+                        let s = serial.clone();
+                        move |this, _, _, cx| {
+                            let parent = parent_remote_dir(&this.remote_dir);
+                            this.load_remote_files(&s, &parent);
+                            cx.notify();
+                        }
+                    })),
+            )
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .h(zpx(32.))
-                    .px(SPACE_MD)
-                    .gap(SPACE_SM)
-                    .rounded(RADIUS_MD)
-                    .bg(wb.surface_lowest)
+                    .h(map.control_height)
+                    .px(map.size_sm)
+                    .gap(map.size_xs)
+                    .rounded(map.border_radius)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border)
                     .items_center()
                     .on_key_down(cx.listener({
                         let s = serial.clone();
@@ -119,7 +115,7 @@ impl QuickLinkApp {
                             }
                         }
                     }))
-                    .child(ms_icon("folder_open", 16.).text_color(wb.primary))
+                    .child(ms_icon("folder_open", 16.).text_color(map.color_primary))
                     .child(
                         div()
                             .flex_1()
@@ -128,34 +124,32 @@ impl QuickLinkApp {
                             .child(Input::new(&self.remote_dir_input).appearance(false)),
                     ),
             )
-            .child(wake_btn(
-                "files-go",
-                None,
-                "前往",
-                WakeBtnStyle::Subtle,
-                !is_ready,
-                cx.listener({
-                    let s = serial.clone();
-                    move |this, _, _, cx| {
-                        let dir = this.remote_dir_input.read(cx).value().to_string();
-                        this.load_remote_files(&s, &dir);
-                        cx.notify();
-                    }
-                }),
-                theme,
-            ))
-            .child(wake_btn_loading(
-                "files-push",
-                Some("upload"),
-                if self.file_transferring && self.file_transferring_path.is_none() {
-                    "上传中"
-                } else {
-                    "上传文件"
-                },
-                WakeBtnStyle::Primary,
-                self.file_transferring && self.file_transferring_path.is_none(),
-                !is_ready || self.file_transferring,
-                cx.listener({
+            .child(
+                AntButton::new("files-go", "前往")
+                    .disabled(!is_ready)
+                    .on_click(cx.listener({
+                        let s = serial.clone();
+                        move |this, _, _, cx| {
+                            let dir = this.remote_dir_input.read(cx).value().to_string();
+                            this.load_remote_files(&s, &dir);
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                AntButton::new(
+                    "files-push",
+                    if self.file_transferring && self.file_transferring_path.is_none() {
+                        "上传中"
+                    } else {
+                        "上传文件"
+                    },
+                )
+                .icon("upload")
+                .primary()
+                .loading(self.file_transferring && self.file_transferring_path.is_none())
+                .disabled(!is_ready || self.file_transferring)
+                .on_click(cx.listener({
                     let s = serial.clone();
                     move |this, _, _, _| {
                         let tx = this.event_tx.clone();
@@ -176,9 +170,8 @@ impl QuickLinkApp {
                             }
                         });
                     }
-                }),
-                theme,
-            ));
+                })),
+            );
 
         let crumbs = path_breadcrumbs(&self.remote_dir);
         let quick_dirs = [
@@ -193,31 +186,24 @@ impl QuickLinkApp {
             if idx > 0 {
                 crumb_els.push(
                     div()
-                        .text_size(FONT_CAPTION)
-                        .text_color(wb.outline)
+                        .text_size(map.font_size_sm)
+                        .text_color(map.color_text_tertiary)
                         .child("/")
                         .into_any_element(),
                 );
             }
             let s = serial.clone();
-            let t_key = target.clone();
             crumb_els.push(
-                wake_btn_xs(
-                    ("file-crumb", idx),
-                    None,
-                    label,
-                    WakeBtnStyle::Ghost,
-                    22.,
-                    false,
-                    !is_ready,
-                    cx.listener(move |this, _, _, cx| {
+                AntButton::new(("file-crumb", idx), label)
+                    .variant(ButtonVariant::Text)
+                    .size(ButtonSize::Small)
+                    .disabled(!is_ready)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.load_remote_files(&s, &target);
                         cx.notify();
-                    }),
-                    theme,
-                ),
+                    }))
+                    .into_any_element(),
             );
-            let _ = t_key;
         }
 
         let nav_bar = h_flex()
@@ -225,68 +211,64 @@ impl QuickLinkApp {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .child(h_flex().items_center().gap(zpx(2.)).flex_wrap().children(crumb_els))
             .child(
                 h_flex()
                     .items_center()
-                    .gap(SPACE_XS)
+                    .gap(map.size_xxs)
                     .children(quick_dirs.into_iter().enumerate().map(|(i, (label, path))| {
                         let active = self.remote_dir.trim_end_matches('/') == path;
                         let s = serial.clone();
-                        chip_btn(
-                            ("file-quick-dir", i),
-                            label,
-                            active,
-                            cx.listener(move |this, _, _, cx| {
+                        AntChip::new(("file-quick-dir", i), label, active).on_click(cx.listener(
+                            move |this, _, _, cx| {
                                 if is_ready {
                                     this.load_remote_files(&s, path);
                                     cx.notify();
                                 }
-                            }),
-                            theme,
-                        )
+                            },
+                        ))
                     }))
-                    .child(div().w(zpx(180.)).child(wake_input_sm(&self.file_search_input))),
+                    .child(div().w(zpx(180.)).child(ant_input(&self.file_search_input, cx))),
             );
 
         let table: AnyElement = if !is_ready {
             h_flex()
-                .gap(SPACE_SM)
+                .gap(map.size_xs)
                 .items_center()
-                .p(SPACE_LG)
-                .rounded(RADIUS_XL)
-                .bg(wb.surface_low)
+                .p(map.size)
+                .rounded(map.border_radius_lg)
+                .bg(map.color_warning_bg)
                 .border_1()
-                .border_color(wb.warning)
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface)
-                .child(ms_icon("warning", 18.).text_color(wb.warning))
+                .border_color(map.color_warning_border)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_text)
+                .child(ms_icon("error_outline", 18.).text_color(map.color_warning))
                 .child("设备未就绪，请先在手机上允许 USB 调试")
                 .into_any_element()
         } else if self.files_loading {
             h_flex()
-                .gap(SPACE_SM)
+                .gap(map.size_xs)
                 .items_center()
-                .p(SPACE_LG)
-                .rounded(RADIUS_XL)
-                .bg(wb.surface_low)
+                .p(map.size)
+                .rounded(map.border_radius_lg)
+                .bg(map.color_bg_container)
                 .border_1()
-                .border_color(wb.outline_variant)
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface_variant)
+                .border_color(map.color_border_secondary)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_text_secondary)
                 .child(Spinner::new().with_size(zpx(15.)))
                 .child("正在加载目录")
                 .into_any_element()
         } else if let Some(err) = &self.files_error {
             div()
-                .p(SPACE_LG)
-                .rounded(RADIUS_XL)
-                .bg(wb.error_container)
+                .p(map.size)
+                .rounded(map.border_radius_lg)
+                .bg(map.color_error_bg)
                 .border_1()
-                .border_color(wb.error)
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_error_container)
+                .border_color(map.color_error_border)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_error_text)
                 .child(err.clone())
                 .into_any_element()
         } else {
@@ -295,30 +277,33 @@ impl QuickLinkApp {
                 filter_and_sort_files(&self.remote_files, &query, self.file_sort_col, self.file_sort_asc);
 
             if entries.is_empty() {
+                let (icon, title, desc) = if query.trim().is_empty() {
+                    (
+                        "folder_open",
+                        "目录为空",
+                        "可点击上方「上传文件」向当前目录推送文件",
+                    )
+                } else {
+                    (
+                        "search",
+                        "没有匹配的文件",
+                        "请尝试更换或清空搜索关键词",
+                    )
+                };
                 div()
-                    .p(SPACE_XL)
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .w_full()
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
-                    .text_size(FONT_CAPTION)
-                    .text_color(wb.on_surface_variant)
-                    .child(if query.trim().is_empty() {
-                        "目录为空"
-                    } else {
-                        "当前目录下没有匹配的文件"
-                    })
+                    .border_color(map.color_border_secondary)
+                    .child(AntEmpty::new(icon, title).description(desc))
                     .into_any_element()
             } else {
                 let sort_col = self.file_sort_col;
                 let sort_asc = self.file_sort_asc;
                 let sort_icon = |col: FileSortCol| {
                     if sort_col == col {
-                        Some(if sort_asc {
-                            "arrow_upward"
-                        } else {
-                            "arrow_downward"
-                        })
+                        Some(if sort_asc { "↑" } else { "↓" })
                     } else {
                         None
                     }
@@ -331,10 +316,11 @@ impl QuickLinkApp {
                         .track_focus(&fh)
                         .gap(zpx(2.))
                         .items_center()
+                        .cursor_pointer()
                         .when(right, |el| el.justify_end())
-                        .rounded(RADIUS_MD)
-                        .when(focused, |el| el.shadow(crate::ui::focus_ring_shadow(ring)))
-                        .hover(move |s| s.text_color(wb.on_surface))
+                        .rounded(map.border_radius_sm)
+                        .when(focused, |el| el.shadow(focus_ring_shadow(ring)))
+                        .hover(move |s| s.text_color(map.color_text))
                         .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
                             if is_activate_key(ev) {
                                 cx.stop_propagation();
@@ -357,20 +343,25 @@ impl QuickLinkApp {
                             cx.notify();
                         }))
                         .child(label)
-                        .children(sort_icon(col).map(|ic| ms_icon(ic, 13.).text_color(wb.primary)))
+                        .children(sort_icon(col).map(|ic| {
+                            div()
+                                .text_size(map.font_size_sm)
+                                .text_color(map.color_primary)
+                                .child(ic)
+                        }))
                 };
 
                 let header_row = h_flex()
                     .w_full()
-                    .px(SPACE_LG)
-                    .py(SPACE_SM)
-                    .bg(wb.surface_container)
+                    .px(map.size)
+                    .py(map.size_xs)
+                    .bg(map.color_fill_quaternary)
                     .border_b_1()
-                    .border_color(wb.outline_variant)
-                    .gap(SPACE_SM)
-                    .text_size(FONT_CAPTION)
+                    .border_color(alias.color_split)
+                    .gap(map.size_xs)
+                    .text_size(map.font_size_sm)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(wb.on_surface_variant)
+                    .text_color(map.color_text_secondary)
                     .child(
                         div()
                             .flex_1()
@@ -406,11 +397,11 @@ impl QuickLinkApp {
                         "description"
                     };
                     let icon_color = if e.is_dir {
-                        wb.secondary
+                        map.color_warning
                     } else if is_apk {
-                        wb.primary
+                        map.color_primary
                     } else {
-                        wb.on_surface_variant
+                        alias.color_icon
                     };
                     let is_pulling_this =
                         self.file_transferring_path.as_deref() == Some(path.as_str());
@@ -419,25 +410,23 @@ impl QuickLinkApp {
                         h_flex()
                             .id(("file-row", i))
                             .w_full()
-                            .px(SPACE_LG)
-                            .py(SPACE_MD)
-                            .when(i > 0, |el| {
-                                el.border_t_1().border_color(wb.outline_variant)
-                            })
+                            .px(map.size)
+                            .py(map.size_sm)
+                            .when(i > 0, |el| el.border_t_1().border_color(alias.color_split))
                             .items_center()
-                            .gap(SPACE_SM)
-                            .hover(move |s| s.bg(wb.surface_container))
+                            .gap(map.size_xs)
+                            .hover(move |s| s.bg(map.color_fill_quaternary))
                             .child(
                                 h_flex()
                                     .id(("file-item-click", i))
                                     .flex_1()
                                     .min_w_0()
                                     .items_center()
-                                    .gap(ICON_TEXT_GAP)
+                                    .gap(zpx(6.))
                                     .when(e.is_dir, |el| {
                                         let p = path.clone();
                                         let s = s_item.clone();
-                                        el.on_click(cx.listener(move |this, _, _, cx| {
+                                        el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                                             this.load_remote_files(&s, &p);
                                             cx.notify();
                                         }))
@@ -449,8 +438,8 @@ impl QuickLinkApp {
                                             .min_w_0()
                                             .truncate()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_ROW_TITLE)
-                                            .text_color(wb.on_surface)
+                                            .text_size(map.font_size)
+                                            .text_color(map.color_text)
                                             .child(e.name),
                                     ),
                             )
@@ -460,8 +449,8 @@ impl QuickLinkApp {
                                     .flex_shrink_0()
                                     .truncate()
                                     .font_family(theme::mono_font())
-                                    .text_size(FONT_CAPTION)
-                                    .text_color(wb.on_surface_variant)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_text_secondary)
                                     .child(e.permissions),
                             )
                             .child(
@@ -471,8 +460,8 @@ impl QuickLinkApp {
                                     .flex()
                                     .justify_end()
                                     .font_family(theme::mono_font())
-                                    .text_size(FONT_CAPTION)
-                                    .text_color(wb.on_surface_variant)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_text_secondary)
                                     .child(if e.is_dir {
                                         "-".to_string()
                                     } else {
@@ -485,8 +474,8 @@ impl QuickLinkApp {
                                     .flex_shrink_0()
                                     .truncate()
                                     .font_family(theme::mono_font())
-                                    .text_size(FONT_CAPTION)
-                                    .text_color(wb.on_surface_variant)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_text_secondary)
                                     .child(e.modified),
                             )
                             .child(
@@ -498,20 +487,13 @@ impl QuickLinkApp {
                                     .child(if e.is_dir {
                                         let p = path;
                                         let s = s_item;
-                                        wake_btn_xs(
-                                            ("file-open", i),
-                                            None,
-                                            "打开",
-                                            WakeBtnStyle::Ghost,
-                                            24.,
-                                            false,
-                                            false,
-                                            cx.listener(move |this, _, _, cx| {
+                                        AntButton::new(("file-open", i), "打开")
+                                            .variant(ButtonVariant::Text)
+                                            .size(ButtonSize::Small)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.load_remote_files(&s, &p);
                                                 cx.notify();
-                                            }),
-                                            theme,
-                                        )
+                                            }))
                                     } else {
                                         let s_pull = s_item;
                                         let rp = path;
@@ -521,15 +503,11 @@ impl QuickLinkApp {
                                         } else {
                                             "拉取…"
                                         };
-                                        wake_btn_xs(
-                                            ("file-pull", i),
-                                            None,
-                                            label,
-                                            WakeBtnStyle::Ghost,
-                                            24.,
-                                            false,
-                                            self.file_transferring,
-                                            cx.listener(move |this, _, _, cx| {
+                                        AntButton::new(("file-pull", i), label)
+                                            .variant(ButtonVariant::Text)
+                                            .size(ButtonSize::Small)
+                                            .disabled(self.file_transferring)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
                                                 let tx = this.event_tx.clone();
                                                 let rt = this.rt.clone();
                                                 let serial_c = s_pull.clone();
@@ -570,9 +548,7 @@ impl QuickLinkApp {
                                                     }
                                                 });
                                                 cx.notify();
-                                            }),
-                                            theme,
-                                        )
+                                            }))
                                     }),
                             ),
                     );
@@ -580,10 +556,10 @@ impl QuickLinkApp {
 
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .child(header_row)
                     .children(row_els)
                     .into_any_element()
@@ -592,7 +568,7 @@ impl QuickLinkApp {
 
         v_flex()
             .w_full()
-            .gap(SPACE_MD)
+            .gap(map.size_sm)
             .child(toolbar)
             .child(nav_bar)
             .child(table)

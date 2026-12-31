@@ -1,12 +1,8 @@
 use super::*;
 use crate::adb;
 use crate::mdns::MdnsServiceKind;
-use crate::theme;
-use crate::ui::{
-    FONT_BODY, FONT_CAPTION, FONT_LABEL, FONT_ROW_TITLE, RADIUS_2XL, RADIUS_DEFAULT, RADIUS_LG,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WakeBtnStyle, kbd_badge, ms_icon, shortcut_label,
-    wake_btn_xs, zpx,
-};
+use crate::theme::{self, ActiveAntTheme as _};
+use crate::ui::{AntButton, AntKbd, AntTag, ButtonSize, ButtonVariant, TagColor, ms_icon, shortcut_label, zpx};
 use gpui_kit::{
     AnyElement, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -267,8 +263,11 @@ impl QuickLinkApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
+        let overlay = cx.theme().overlay;
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let primary_fg = ant.components.button.primary_fg;
         let query = self.palette_query_input.read(cx).value().to_string();
         let q = query.trim().to_lowercase();
 
@@ -310,10 +309,8 @@ impl QuickLinkApp {
         let filter_bar = h_flex()
             .h(zpx(32.))
             .p(zpx(3.))
-            .rounded(RADIUS_LG)
-            .bg(wb.surface_low)
-            .border_1()
-            .border_color(wb.outline_variant)
+            .rounded(map.border_radius_lg)
+            .bg(map.color_fill_tertiary)
             .items_center()
             .gap(zpx(2.))
             .children(filter_tabs.into_iter().enumerate().map(|(i, (f, label))| {
@@ -321,11 +318,12 @@ impl QuickLinkApp {
                 div()
                     .id(("pal-filter", i))
                     .h(zpx(24.))
-                    .px(SPACE_MD)
-                    .rounded(RADIUS_DEFAULT)
+                    .px(map.size_sm)
+                    .rounded(map.border_radius_sm)
                     .flex()
                     .items_center()
-                    .text_size(FONT_CAPTION)
+                    .cursor_pointer()
+                    .text_size(map.font_size_sm)
                     .font_weight(if active {
                         FontWeight::MEDIUM
                     } else {
@@ -333,10 +331,10 @@ impl QuickLinkApp {
                     })
                     .map(|el| {
                         if active {
-                            el.bg(wb.primary).text_color(wb.on_primary)
+                            el.bg(map.color_primary).text_color(primary_fg)
                         } else {
-                            el.text_color(wb.on_surface_variant)
-                                .hover(move |s| s.text_color(wb.on_surface))
+                            el.text_color(map.color_text_secondary)
+                                .hover(move |s| s.text_color(map.color_text))
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -354,8 +352,8 @@ impl QuickLinkApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface_variant)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_text_tertiary)
                 .child("没有匹配的设备或命令")
                 .into_any_element()
         } else {
@@ -371,19 +369,21 @@ impl QuickLinkApp {
                 let row = h_flex()
                     .id(("palette-row", idx))
                     .w_full()
-                    .p(SPACE_SM)
-                    .rounded(RADIUS_LG)
+                    .p(map.size_xs)
+                    .rounded(map.border_radius_lg)
                     .border_1()
+                    .cursor_pointer()
                     .items_center()
                     .justify_between()
-                    .gap(SPACE_MD)
+                    .gap(map.size_sm)
                     .map(|el| {
                         if is_sel {
-                            el.bg(wb.surface_high).border_color(wb.primary)
+                            el.bg(alias.control_item_bg_active)
+                                .border_color(map.color_primary_border)
                         } else {
                             el.bg(gpui_kit::transparent_black())
                                 .border_color(gpui_kit::transparent_black())
-                                .hover(move |s| s.bg(wb.surface_high))
+                                .hover(move |s| s.bg(alias.control_item_bg_hover))
                         }
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -394,22 +394,26 @@ impl QuickLinkApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(SPACE_SM)
+                            .gap(map.size_xs)
                             .child(
                                 div()
                                     .size(zpx(32.))
                                     .flex_shrink_0()
-                                    .rounded(RADIUS_DEFAULT)
+                                    .rounded(map.border_radius_sm)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .bg(if is_sel { wb.primary } else { wb.surface_low })
-                                    .child(ms_icon(entry.icon, 18.).text_color(if is_sel {
-                                        wb.on_primary
-                                    } else if badge_is_success {
-                                        wb.success
+                                    .bg(if is_sel {
+                                        map.color_primary
                                     } else {
-                                        wb.on_surface_variant
+                                        map.color_fill_tertiary
+                                    })
+                                    .child(ms_icon(entry.icon, 18.).text_color(if is_sel {
+                                        primary_fg
+                                    } else if badge_is_success {
+                                        map.color_success
+                                    } else {
+                                        alias.color_icon
                                     })),
                             )
                             .child(
@@ -420,64 +424,33 @@ impl QuickLinkApp {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(if is_sel {
-                                                FONT_BODY
-                                            } else {
-                                                FONT_ROW_TITLE
-                                            })
+                                            .text_size(map.font_size)
                                             .font_weight(if is_sel {
                                                 FontWeight::SEMIBOLD
                                             } else {
                                                 FontWeight::NORMAL
                                             })
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child(entry.label),
                                     )
                                     .child(
                                         div()
                                             .truncate()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_LABEL)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child(entry.subtitle),
                                     ),
                             ),
                     )
                     .child(if is_sel {
-                        div()
-                            .px(SPACE_SM)
-                            .py(zpx(2.))
-                            .flex_shrink_0()
-                            .rounded(RADIUS_DEFAULT)
-                            .bg(wb.surface_container)
-                            .font_family(theme::mono_font())
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.primary)
-                            .child("Enter")
-                            .into_any_element()
+                        AntKbd::new("Enter").accent(true).into_any_element()
                     } else if badge_is_success {
-                        div()
-                            .px(SPACE_SM)
-                            .py(zpx(2.))
-                            .rounded(RADIUS_DEFAULT)
-                            .bg(wb.surface_low)
-                            .text_size(FONT_LABEL)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(wb.success)
-                            .child(entry.badge)
+                        AntTag::new(entry.badge)
+                            .color(TagColor::Success)
                             .into_any_element()
                     } else {
-                        div()
-                            .px(SPACE_SM)
-                            .py(zpx(2.))
-                            .flex_shrink_0()
-                            .rounded(RADIUS_DEFAULT)
-                            .bg(wb.surface_low)
-                            .font_family(theme::mono_font())
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.on_surface_variant)
-                            .child(entry.badge)
-                            .into_any_element()
+                        AntTag::new(entry.badge).into_any_element()
                     })
                     .into_any_element();
 
@@ -495,16 +468,16 @@ impl QuickLinkApp {
                 .overflow_y_scrollbar()
                 .child(
                     v_flex()
-                        .gap(SPACE_MD)
+                        .gap(map.size_sm)
                         .when(!action_rows.is_empty(), |el| {
                             el.child(
                                 v_flex()
-                                    .gap(SPACE_XS)
+                                    .gap(map.size_xxs)
                                     .child(
                                         div()
-                                            .px(SPACE_SM)
-                                            .text_size(FONT_LABEL)
-                                            .text_color(wb.on_surface_variant)
+                                            .px(map.size_xs)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_tertiary)
                                             .child("常用指令"),
                                     )
                                     .children(action_rows),
@@ -513,12 +486,12 @@ impl QuickLinkApp {
                         .when(!device_rows.is_empty(), |el| {
                             el.child(
                                 v_flex()
-                                    .gap(SPACE_XS)
+                                    .gap(map.size_xxs)
                                     .child(
                                         div()
-                                            .px(SPACE_SM)
-                                            .text_size(FONT_LABEL)
-                                            .text_color(wb.on_surface_variant)
+                                            .px(map.size_xs)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_tertiary)
                                             .child("已发现设备"),
                                     )
                                     .children(device_rows),
@@ -533,7 +506,7 @@ impl QuickLinkApp {
             .id("command-palette-backdrop")
             .absolute()
             .inset_0()
-            .bg(theme.overlay)
+            .bg(overlay)
             .flex()
             .justify_center()
             .pt(zpx(96.))
@@ -592,12 +565,12 @@ impl QuickLinkApp {
                     .id("command-palette-dialog")
                     .w(zpx(672.))
                     .max_h(zpx(540.))
-                    .p(SPACE_LG)
-                    .gap(SPACE_MD)
-                    .bg(wb.surface_container)
+                    .p(map.size)
+                    .gap(map.size_sm)
+                    .bg(map.color_bg_elevated)
                     .border_1()
-                    .border_color(wb.outline_variant)
-                    .rounded(RADIUS_2XL)
+                    .border_color(map.color_border_secondary)
+                    .rounded(map.border_radius_xl)
                     .shadow_lg()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -607,76 +580,71 @@ impl QuickLinkApp {
                         h_flex()
                             .w_full()
                             .h(zpx(44.))
-                            .px(SPACE_MD)
-                            .gap(SPACE_SM)
-                            .rounded(RADIUS_LG)
-                            .bg(wb.surface_lowest)
+                            .px(map.size_sm)
+                            .gap(map.size_xs)
+                            .rounded(map.border_radius_lg)
+                            .bg(map.color_bg_container)
                             .border_1()
-                            .border_color(wb.primary)
+                            .border_color(map.color_primary)
                             .items_center()
-                            .child(ms_icon("search", 20.).text_color(wb.primary))
+                            .child(ms_icon("search", 20.).text_color(map.color_primary))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(FONT_BODY)
+                                    .text_size(map.font_size)
                                     .child(Input::new(&self.palette_query_input).appearance(false)),
                             )
-                            .child(kbd_badge("Esc", false, theme)),
+                            .child(AntKbd::new("Esc")),
                     )
                     .child(h_flex().child(filter_bar))
                     .child(rows)
                     .child(
                         h_flex()
                             .w_full()
-                            .pt(SPACE_SM)
+                            .pt(map.size_xs)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .items_center()
                             .justify_between()
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.on_surface_variant)
+                            .text_size(map.font_size_sm)
+                            .text_color(map.color_text_secondary)
                             .child(
                                 h_flex()
-                                    .gap(SPACE_MD)
+                                    .gap(map.size_sm)
                                     .items_center()
                                     .child(
                                         h_flex()
-                                            .gap(SPACE_XS)
+                                            .gap(map.size_xxs)
                                             .items_center()
-                                            .child(kbd_badge("↑↓", false, theme))
+                                            .child(AntKbd::new("↑↓"))
                                             .child("选择"),
                                     )
                                     .child(
                                         h_flex()
-                                            .gap(SPACE_XS)
+                                            .gap(map.size_xxs)
                                             .items_center()
-                                            .child(kbd_badge("Enter", false, theme))
+                                            .child(AntKbd::new("Enter"))
                                             .child("执行"),
                                     )
                                     .child(
                                         h_flex()
-                                            .gap(SPACE_XS)
+                                            .gap(map.size_xxs)
                                             .items_center()
-                                            .child(kbd_badge("Tab", false, theme))
+                                            .child(AntKbd::new("Tab"))
                                             .child("切换分组"),
                                     ),
                             )
-                            .child(wake_btn_xs(
-                                "palette-close-btn",
-                                None,
-                                "返回工作台",
-                                WakeBtnStyle::Ghost,
-                                24.,
-                                false,
-                                false,
-                                cx.listener(|this, _, window, cx| {
-                                    this.palette_open = false;
-                                    window.focus(&this.focus_handle, cx);
-                                    cx.notify();
-                                }),
-                                theme,
-                            )),
+                            .child(
+                                AntButton::new("palette-close-btn", "返回工作台")
+                                    .variant(ButtonVariant::Text)
+                                    .size(ButtonSize::Small)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.palette_open = false;
+                                        window.focus(&this.focus_handle, cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()

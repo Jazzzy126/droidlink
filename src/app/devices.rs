@@ -1,15 +1,13 @@
 use super::*;
-use crate::theme;
+use crate::theme::{self, ActiveAntTheme as _};
 use crate::ui::{
-    FONT_BODY, FONT_CAPTION, FONT_LABEL, ICON_TEXT_GAP, RADIUS_DEFAULT, RADIUS_MD,
-    RADIUS_XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SUBHEADER_HEIGHT, focus_ring_shadow,
-    is_activate_key, keyed_focus, ms_icon, shortcut_label, zpx,
+    AntEmpty, focus_ring_shadow, is_activate_key, keyed_focus, ms_icon, shortcut_label, zpx,
 };
 use gpui_kit::{
     Anchor, AnyElement, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     component::{
-        ActiveTheme as _, Sizable as _,
+        Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -37,8 +35,11 @@ impl QuickLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ring = cx.theme().ring;
-        let wb = theme::workbench(cx.theme().mode.is_dark());
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let layout = ant.components.layout;
+        let ring = map.color_primary;
         let filtered = self.filtered_devices();
         let total_count = filtered.len();
         let is_filtered = self.device_filter != DeviceFilter::All;
@@ -52,7 +53,7 @@ impl QuickLinkApp {
                     .ghost()
                     .small()
                     .tooltip("筛选连接类型")
-                    .when(is_filtered, |el| el.text_color(wb.primary))
+                    .when(is_filtered, |el| el.text_color(map.color_primary))
                     .child(ms_icon("filter_list", 16.))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                         let options = [
@@ -83,7 +84,7 @@ impl QuickLinkApp {
                         .right(zpx(3.))
                         .size(zpx(5.))
                         .rounded_full()
-                        .bg(wb.primary),
+                        .bg(map.color_primary),
                 )
             });
 
@@ -94,13 +95,14 @@ impl QuickLinkApp {
             .id("devices-quick-pair-btn")
             .track_focus(&add_fh)
             .size(zpx(28.))
-            .rounded(RADIUS_MD)
+            .rounded(map.border_radius_sm)
             .flex()
             .items_center()
             .justify_center()
+            .cursor_pointer()
             .when(add_focused, |el| el.shadow(focus_ring_shadow(ring)))
-            .text_color(wb.on_surface_variant)
-            .hover(move |s| s.bg(wb.surface_high).text_color(wb.on_surface))
+            .text_color(map.color_text_secondary)
+            .hover(move |s| s.bg(alias.color_bg_text_hover).text_color(map.color_text))
             .tooltip(move |window, cx| Tooltip::new(add_pair_tip.clone()).build(window, cx))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if is_activate_key(ev) {
@@ -117,30 +119,32 @@ impl QuickLinkApp {
 
         let header = h_flex()
             .w_full()
-            .h(SUBHEADER_HEIGHT)
+            .h(layout.subheader_height)
             .flex_shrink_0()
-            .px(SPACE_MD)
+            .px(map.size_sm)
+            .border_b_1()
+            .border_color(alias.color_split)
             .items_center()
             .justify_between()
             .child(
                 h_flex()
                     .items_center()
-                    .gap(SPACE_XS)
+                    .gap(map.size_xxs)
                     .child(
                         div()
-                            .text_size(FONT_BODY)
+                            .text_size(map.font_size)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(wb.on_surface)
+                            .text_color(map.color_text)
                             .child("设备"),
                     )
                     .child(
                         div()
-                            .px(SPACE_XS)
-                            .py(zpx(2.))
-                            .rounded(RADIUS_DEFAULT)
-                            .bg(wb.surface_high)
-                            .text_size(FONT_LABEL)
-                            .text_color(wb.on_surface_variant)
+                            .px(map.size_xxs)
+                            .py(zpx(1.))
+                            .rounded(map.border_radius_xs)
+                            .bg(map.color_fill_tertiary)
+                            .text_size(map.font_size_sm)
+                            .text_color(map.color_text_secondary)
                             .child(total_count.to_string()),
                     ),
             )
@@ -162,25 +166,26 @@ impl QuickLinkApp {
                 keyed_focus("clear-device-filter-pill-focus", true, window, cx);
             h_flex()
                 .w_full()
-                .px(SPACE_MD)
-                .pb(SPACE_SM)
+                .px(map.size_sm)
+                .pb(map.size_xs)
                 .gap(zpx(6.))
                 .child(
                     h_flex()
                         .id("clear-device-filter-pill")
                         .track_focus(&pill_fh)
                         .h(zpx(22.))
-                        .pl(SPACE_SM)
+                        .pl(map.size_sm)
                         .pr(zpx(7.))
                         .rounded_full()
-                        .bg(wb.surface_high)
+                        .bg(map.color_primary_bg)
                         .border_1()
-                        .border_color(wb.outline_variant)
+                        .border_color(map.color_primary_border)
+                        .cursor_pointer()
                         .when(pill_focused, |el| el.shadow(focus_ring_shadow(ring)))
                         .items_center()
                         .gap(zpx(5.))
-                        .text_size(FONT_LABEL)
-                        .text_color(wb.on_surface)
+                        .text_size(map.font_size_sm)
+                        .text_color(map.color_primary_text)
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                             if is_activate_key(ev) {
                                 cx.stop_propagation();
@@ -201,20 +206,17 @@ impl QuickLinkApp {
                                 },
                                 13.,
                             )
-                            .text_color(wb.primary),
+                            .text_color(map.color_primary),
                         )
                         .child(label)
-                        .child(ms_icon("close", 12.).text_color(wb.on_surface_variant)),
+                        .child(ms_icon("close", 12.).text_color(map.color_text_secondary)),
                 )
         });
 
         let connected_rows: AnyElement = if filtered.is_empty() {
-            div()
-                .px(SPACE_MD)
-                .py(zpx(18.))
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface_variant)
-                .child("暂未检测到设备")
+            AntEmpty::new("smartphone", "暂未检测到设备")
+                .description("请连接 USB 或使用无线配对")
+                .compact(true)
                 .into_any_element()
         } else {
             let mut rows = Vec::with_capacity(filtered.len());
@@ -255,8 +257,8 @@ impl QuickLinkApp {
             }
             v_flex()
                 .w_full()
-                .px(SPACE_MD)
-                .gap(SPACE_SM)
+                .px(map.size_sm)
+                .gap(map.size_xs)
                 .children(rows)
                 .into_any_element()
         };
@@ -264,23 +266,23 @@ impl QuickLinkApp {
         let mdns_list = self.mdns_devices.clone();
         let mdns_rows: AnyElement = if mdns_list.is_empty() {
             div()
-                .px(SPACE_MD)
-                .py(SPACE_SM)
-                .text_size(FONT_LABEL)
-                .text_color(wb.on_surface_variant)
+                .px(map.size_sm)
+                .py(map.size_xs)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_text_tertiary)
                 .child("正在监听局域网无线调试服务")
                 .into_any_element()
         } else {
             v_flex()
                 .w_full()
-                .px(SPACE_MD)
-                .gap(SPACE_XS)
+                .px(map.size_sm)
+                .gap(map.size_xxs)
                 .children(
                     mdns_list
                         .into_iter()
                         .enumerate()
                         .map(|(idx, m)| {
-                            self.render_mdns_card("dev-mdns-row", idx, m, wb, window, cx)
+                            self.render_mdns_card("dev-mdns-row", idx, m, &ant, window, cx)
                         }),
                 )
                 .into_any_element()
@@ -301,23 +303,26 @@ impl QuickLinkApp {
                     .child(
                         v_flex()
                             .w_full()
-                            .pb(SPACE_MD)
-                            .gap(SPACE_LG)
+                            .pt(map.size_sm)
+                            .pb(map.size_sm)
+                            .gap(map.size)
                             .child(
                                 v_flex()
-                                    .gap(SPACE_SM)
-                                    .child(section_label("已连接设备", wb.on_surface_variant))
+                                    .gap(map.size_xs)
+                                    .child(section_label("已连接设备", map.color_text_tertiary, map.size_sm, map.font_size_sm))
                                     .child(connected_rows),
                             )
                             .child(
                                 v_flex()
-                                    .pt(SPACE_SM)
+                                    .pt(map.size_xs)
                                     .border_t_1()
-                                    .border_color(wb.outline_variant)
-                                    .gap(SPACE_SM)
+                                    .border_color(alias.color_split)
+                                    .gap(map.size_xs)
                                     .child(section_label(
                                         "局域网发现 (mDNS)",
-                                        wb.on_surface_variant,
+                                        map.color_text_tertiary,
+                                        map.size_sm,
+                                        map.font_size_sm,
                                     ))
                                     .child(mdns_rows),
                             ),
@@ -340,14 +345,16 @@ pub(super) fn render_device_card(
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     on_key_down: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let ring = cx.theme().ring;
-    let wb = theme::workbench(cx.theme().mode.is_dark());
+    let ant = cx.ant_theme();
+    let map = ant.map;
+    let alias = ant.alias;
+    let ring = map.color_primary;
     let title = dev.model.clone().unwrap_or_else(|| dev.serial.clone());
     let has_model = dev.model.is_some();
     let state_color = match dev.state.as_str() {
-        "device" => wb.success,
-        "unauthorized" => wb.warning,
-        _ => wb.error,
+        "device" => map.color_success,
+        "unauthorized" => map.color_warning,
+        _ => map.color_error,
     };
     let subtitle = if show_codename {
         format!(
@@ -367,18 +374,24 @@ pub(super) fn render_device_card(
         .id((id_prefix, idx))
         .track_focus(&row_fh)
         .w_full()
-        .p(SPACE_MD)
-        .rounded(RADIUS_XL)
+        .h(zpx(64.))
+        .flex_shrink_0()
+        .px(map.size_sm)
+        .py(zpx(10.))
+        .justify_center()
+        .rounded(map.border_radius_lg)
         .border_1()
-        .gap(SPACE_XS)
+        .gap(map.size_xxs)
+        .cursor_pointer()
         .when(row_focused, |el| el.shadow(focus_ring_shadow(ring)))
         .map(|el| {
             if selected {
-                el.bg(wb.surface_high).border_color(wb.outline)
+                el.bg(alias.control_item_bg_active)
+                    .border_color(map.color_primary_border)
             } else {
-                el.bg(wb.surface_low)
-                    .border_color(wb.outline_variant)
-                    .hover(move |s| s.bg(wb.surface_high))
+                el.bg(map.color_bg_container)
+                    .border_color(map.color_border_secondary)
+                    .hover(move |s| s.bg(alias.control_item_bg_hover))
             }
         })
         .on_key_down(on_key_down)
@@ -388,22 +401,22 @@ pub(super) fn render_device_card(
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(SPACE_SM)
+                .gap(map.size_xs)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .when(!has_model, |el| el.font_family(theme::mono_font()))
-                        .text_size(FONT_BODY)
+                        .text_size(map.font_size)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(wb.on_surface)
+                        .text_color(map.color_text)
                         .child(title),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(FONT_LABEL)
+                        .text_size(map.font_size_sm)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(state_color)
                         .child(badge_text.to_string()),
@@ -413,7 +426,7 @@ pub(super) fn render_device_card(
             h_flex()
                 .w_full()
                 .items_center()
-                .gap(ICON_TEXT_GAP)
+                .gap(zpx(6.))
                 .child(
                     ms_icon(if dev.is_wireless { "wifi" } else { "usb" }, 14.)
                         .text_color(state_color),
@@ -424,18 +437,23 @@ pub(super) fn render_device_card(
                         .min_w_0()
                         .truncate()
                         .font_family(theme::mono_font())
-                        .text_size(FONT_LABEL)
-                        .text_color(wb.on_surface_variant)
+                        .text_size(map.font_size_sm)
+                        .text_color(map.color_text_secondary)
                         .child(subtitle),
                 ),
         )
         .into_any_element()
 }
 
-fn section_label(label: &str, color: gpui_kit::Hsla) -> AnyElement {
+fn section_label(
+    label: &str,
+    color: gpui_kit::Hsla,
+    pad_x: Pixels,
+    font_size: Pixels,
+) -> AnyElement {
     div()
-        .px(SPACE_MD)
-        .text_size(FONT_LABEL)
+        .px(pad_x)
+        .text_size(font_size)
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(label.to_string())

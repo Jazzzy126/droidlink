@@ -1,15 +1,14 @@
 use super::*;
 use crate::mirror_hotkeys::MirrorHotkeyAction;
-use crate::theme;
+use crate::theme::{self, ActiveAntTheme as _};
 use crate::ui::{
-    CONTENT_MAX_W, FONT_BODY, FONT_CAPTION, FONT_HEADING, RADIUS_XL, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, WakeBtnStyle, chip_btn, kbd_badge, ms_icon, wake_btn,
-    wake_btn_compact, wake_btn_xs, wake_input, wake_input_sm, wb_switch, zpx,
+    AntButton, AntChip, AntKbd, AntSelect, AntSwitch, ButtonSize, ButtonVariant, SelectOption,
+    ant_input, ms_icon, zpx,
 };
 use gpui_kit::{
-    AnyElement, FontWeight, InteractiveElement as _, ParentElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
-    component::{ActiveTheme as _, h_flex, scroll::ScrollableElement as _, v_flex},
+    AnyElement, FontWeight, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
+    component::{h_flex, scroll::ScrollableElement as _, v_flex},
 };
 
 impl QuickLinkApp {
@@ -17,67 +16,21 @@ impl QuickLinkApp {
         &self,
         cx: &Context<Self>,
     ) -> (AnyElement, Option<AnyElement>) {
-        let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
-        let has_device = !self.selected_serial.is_empty();
-        let selected_label = self
-            .devices
-            .iter()
-            .find(|d| d.serial == self.selected_serial)
-            .and_then(|d| d.model.clone());
-        let mirroring = has_device && self.is_mirroring(&self.selected_serial);
-        let serial = self.selected_serial.clone();
-
-        let center = div()
-            .text_size(FONT_BODY)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(wb.on_surface)
-            .child("投屏参数")
-            .into_any_element();
-
-        let right = h_flex()
-            .flex_shrink_0()
+        let ant = cx.ant_theme();
+        let center = h_flex()
             .items_center()
-            .gap(SPACE_SM)
-            .child(wake_btn_compact(
-                "scrcpy-open-settings",
-                Some("download"),
-                "管理 scrcpy",
-                WakeBtnStyle::Subtle,
-                false,
-                cx.listener(|_, _, _, cx| {
-                    settings_window::open_settings(SettingsTab::Scrcpy, cx);
-                }),
-                theme,
-            ))
-            .child(if mirroring {
-                wake_btn_compact(
-                    "scrcpy-stop-selected",
-                    Some("stop"),
-                    "停止投屏",
-                    WakeBtnStyle::Danger,
-                    false,
-                    cx.listener(move |this, _, window, cx| {
-                        this.stop_mirror(&serial, window, cx);
-                    }),
-                    theme,
-                )
-            } else {
-                wake_btn_compact(
-                    "scrcpy-start-selected",
-                    Some("play_arrow"),
-                    "立即投屏",
-                    WakeBtnStyle::Primary,
-                    !has_device,
-                    cx.listener(move |this, _, window, cx| {
-                        this.launch_mirror(&serial, selected_label.as_deref(), window, cx);
-                    }),
-                    theme,
-                )
-            })
+            .gap(ant.map.size_xs)
+            .child(ms_icon("tune", 16.).text_color(ant.map.color_primary))
+            .child(
+                div()
+                    .text_size(ant.map.font_size)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ant.map.color_text)
+                    .child("投屏参数"),
+            )
             .into_any_element();
 
-        (center, Some(right))
+        (center, None)
     }
 
     pub(super) fn render_scrcpy_page(
@@ -85,8 +38,10 @@ impl QuickLinkApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let wb = theme::workbench(theme.mode.is_dark());
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let layout = ant.components.layout;
         let cfg = self.scrcpy_config.clone();
         let selected_dev = self.current_device().cloned();
         let selected_mirroring = selected_dev
@@ -102,41 +57,37 @@ impl QuickLinkApp {
                 .w_full()
                 .max_w(zpx(1280.))
                 .mx_auto()
-                .mb(SPACE_LG)
-                .p(SPACE_MD)
-                .rounded(RADIUS_XL)
-                .bg(wb.surface_high)
+                .mb(map.size)
+                .p(map.size_sm)
+                .rounded(map.border_radius_lg)
+                .bg(map.color_warning_bg)
                 .border_1()
-                .border_color(wb.warning)
+                .border_color(map.color_warning_border)
                 .items_center()
                 .justify_between()
-                .gap(SPACE_MD)
+                .gap(map.size_sm)
                 .child(
                     h_flex()
                         .items_center()
-                        .gap(SPACE_SM)
-                        .child(ms_icon("info", 18.).text_color(wb.warning))
+                        .gap(map.size_xs)
+                        .child(ms_icon("info", 18.).text_color(map.color_warning))
                         .child(
                             div()
-                                .text_size(FONT_CAPTION)
-                                .text_color(wb.on_surface)
+                                .text_size(map.font_size_sm)
+                                .text_color(map.color_text)
                                 .child("当前设备正在投屏，新参数将在下次投屏生效"),
                         ),
                 )
-                .child(wake_btn_xs(
-                    "sc-restart-mirror",
-                    Some("refresh"),
-                    "重启投屏",
-                    WakeBtnStyle::Primary,
-                    28.,
-                    false,
-                    false,
-                    cx.listener(move |this, _, window, cx| {
-                        this.stop_mirror(&s_restart, window, cx);
-                        this.launch_mirror(&s_restart, m_restart.as_deref(), window, cx);
-                    }),
-                    theme,
-                ))
+                .child(
+                    AntButton::new("sc-restart-mirror", "重启投屏")
+                        .icon("refresh")
+                        .primary()
+                        .size(ButtonSize::Compact)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.stop_mirror(&s_restart, window, cx);
+                            this.launch_mirror(&s_restart, m_restart.as_deref(), window, cx);
+                        })),
+                )
         });
 
         let max_sizes = [
@@ -156,177 +107,197 @@ impl QuickLinkApp {
 
         let quality_section = v_flex()
             .w_full()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .child(
                 div()
                     .font_family(theme::headline_font())
-                    .text_size(FONT_HEADING)
+                    .text_size(map.font_size_lg)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.primary)
+                    .text_color(map.color_text)
                     .child("画质与性能"),
             )
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("最大分辨率"),
                                     )
                                     .child(
                                         div()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("--max-size"),
                                     ),
                             )
-                            .child(h_flex().gap(SPACE_XS).flex_wrap().children(
-                                max_sizes.into_iter().map(|(val, label)| {
-                                    chip_btn(
-                                        ("sc-max-size", val as usize),
-                                        label,
-                                        cfg.max_size == val,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.scrcpy_config.max_size = val;
-                                            if selected_mirroring {
-                                                this.scrcpy_dirty_while_mirroring = true;
-                                            }
-                                            cx.notify();
-                                        }),
-                                        theme,
-                                    )
-                                }),
-                            )),
+                            .child({
+                                let weak = cx.weak_entity();
+                                let cur_label = max_sizes
+                                    .iter()
+                                    .find(|(v, _)| *v == cfg.max_size)
+                                    .map(|(_, l)| (*l).to_string())
+                                    .unwrap_or_else(|| format!("{}p", cfg.max_size));
+                                AntSelect::new(
+                                    "sc-max-size-dd",
+                                    cur_label,
+                                    max_sizes
+                                        .into_iter()
+                                        .map(|(val, label)| {
+                                            SelectOption::new(val, label, cfg.max_size == val)
+                                        })
+                                        .collect(),
+                                )
+                                .on_select(move |val, _, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.scrcpy_config.max_size = val;
+                                        if selected_mirroring {
+                                            this.scrcpy_dirty_while_mirroring = true;
+                                        }
+                                        cx.notify();
+                                    });
+                                })
+                            }),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("最大帧率"),
                                     )
                                     .child(
                                         div()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("--max-fps"),
                                     ),
                             )
-                            .child(h_flex().gap(SPACE_XS).flex_wrap().children(
-                                max_fps_list.into_iter().map(|(val, label)| {
-                                    chip_btn(
-                                        ("sc-max-fps", val as usize),
-                                        label,
-                                        cfg.max_fps == val,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.scrcpy_config.max_fps = val;
-                                            if selected_mirroring {
-                                                this.scrcpy_dirty_while_mirroring = true;
-                                            }
-                                            cx.notify();
-                                        }),
-                                        theme,
-                                    )
-                                }),
-                            )),
+                            .child({
+                                let weak = cx.weak_entity();
+                                let cur_label = max_fps_list
+                                    .iter()
+                                    .find(|(v, _)| *v == cfg.max_fps)
+                                    .map(|(_, l)| (*l).to_string())
+                                    .unwrap_or_else(|| cfg.max_fps.to_string());
+                                AntSelect::new(
+                                    "sc-max-fps-dd",
+                                    cur_label,
+                                    max_fps_list
+                                        .into_iter()
+                                        .map(|(val, label)| {
+                                            SelectOption::new(val, label, cfg.max_fps == val)
+                                        })
+                                        .collect(),
+                                )
+                                .on_select(move |val, _, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.scrcpy_config.max_fps = val;
+                                        if selected_mirroring {
+                                            this.scrcpy_dirty_while_mirroring = true;
+                                        }
+                                        cx.notify();
+                                    });
+                                })
+                            }),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("视频码率"),
                                     )
                                     .child(
                                         div()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("--video-bit-rate"),
                                     ),
                             )
                             .child(
                                 h_flex()
-                                    .gap(SPACE_XS)
+                                    .gap(map.size_xxs)
                                     .items_center()
                                     .child(
                                         div()
                                             .w(zpx(80.))
                                             .font_family(theme::mono_font())
-                                            .child(wake_input_sm(&self.scrcpy_bitrate_input)),
+                                            .child(ant_input(&self.scrcpy_bitrate_input, cx)),
                                     )
-                                    .children(["4M", "8M", "12M", "16M"].into_iter().enumerate().map(
-                                        |(i, br)| {
-                                            let br_s = br.to_string();
-                                            let active =
-                                                cfg.video_bit_rate.eq_ignore_ascii_case(br);
-                                            chip_btn(
-                                                ("sc-br", i),
-                                                br,
-                                                active,
-                                                cx.listener(move |this, _, window, cx| {
-                                                    let v = br_s.clone();
-                                                    this.scrcpy_config.video_bit_rate = v.clone();
-                                                    if selected_mirroring {
-                                                        this.scrcpy_dirty_while_mirroring = true;
-                                                    }
-                                                    this.scrcpy_bitrate_input.update(
-                                                        cx,
-                                                        |input, cx| {
-                                                            input.set_value(v, window, cx);
-                                                        },
-                                                    );
-                                                    cx.notify();
-                                                }),
-                                                theme,
-                                            )
-                                        },
-                                    )),
+                                    .children(
+                                        ["4M", "8M", "12M", "16M"].into_iter().enumerate().map(
+                                            |(i, br)| {
+                                                let br_s = br.to_string();
+                                                let active =
+                                                    cfg.video_bit_rate.eq_ignore_ascii_case(br);
+                                                AntChip::new(("sc-br", i), br, active).on_click(
+                                                    cx.listener(move |this, _, window, cx| {
+                                                        let v = br_s.clone();
+                                                        this.scrcpy_config.video_bit_rate =
+                                                            v.clone();
+                                                        if selected_mirroring {
+                                                            this.scrcpy_dirty_while_mirroring =
+                                                                true;
+                                                        }
+                                                        this.scrcpy_bitrate_input.update(
+                                                            cx,
+                                                            |input, cx| {
+                                                                input.set_value(v, window, cx);
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                            },
+                                        ),
+                                    ),
                             ),
                     ),
             );
@@ -343,30 +314,30 @@ impl QuickLinkApp {
 
         let behavior_section = v_flex()
             .w_full()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .child(
                 div()
                     .font_family(theme::headline_font())
-                    .text_size(FONT_HEADING)
+                    .text_size(map.font_size_lg)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.primary)
+                    .text_color(map.color_text)
                     .child("窗口与行为"),
             )
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .overflow_hidden()
                     .children(behavior_rows.into_iter().enumerate().map(
                         |(i, (id, title, flag, checked, idx))| {
                             h_flex()
                                 .w_full()
-                                .p(SPACE_LG)
+                                .p(map.size)
                                 .when(i > 0, |el| {
-                                    el.border_t_1().border_color(wb.outline_variant)
+                                    el.border_t_1().border_color(alias.color_split)
                                 })
                                 .items_center()
                                 .justify_between()
@@ -375,23 +346,21 @@ impl QuickLinkApp {
                                         .gap(zpx(2.))
                                         .child(
                                             div()
-                                                .text_size(FONT_BODY)
+                                                .text_size(map.font_size)
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(wb.on_surface)
+                                                .text_color(map.color_text)
                                                 .child(title),
                                         )
                                         .child(
                                             div()
                                                 .font_family(theme::mono_font())
-                                                .text_size(FONT_CAPTION)
-                                                .text_color(wb.on_surface_variant)
+                                                .text_size(map.font_size_sm)
+                                                .text_color(map.color_text_secondary)
                                                 .child(flag),
                                         ),
                                 )
-                                .child(wb_switch(
-                                    id,
-                                    checked,
-                                    cx.listener(move |this, v: &bool, _, cx| {
+                                .child(AntSwitch::new(id, checked).on_change(cx.listener(
+                                    move |this, v: &bool, _, cx| {
                                         match idx {
                                             0 => this.scrcpy_config.stay_awake = *v,
                                             1 => this.scrcpy_config.turn_screen_off = *v,
@@ -405,9 +374,8 @@ impl QuickLinkApp {
                                             this.scrcpy_dirty_while_mirroring = true;
                                         }
                                         cx.notify();
-                                    }),
-                                    theme,
-                                ))
+                                    },
+                                )))
                         },
                     )),
             );
@@ -459,302 +427,305 @@ impl QuickLinkApp {
 
         let hotkeys_section = v_flex()
             .w_full()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .child(
                 div()
                     .font_family(theme::headline_font())
-                    .text_size(FONT_HEADING)
+                    .text_size(map.font_size_lg)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.primary)
+                    .text_color(map.color_text)
                     .child("投屏快捷键"),
             )
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .child(
-                        v_flex()
+                        h_flex()
                             .w_full()
-                            .p(SPACE_LG)
-                            .gap(SPACE_SM)
+                            .p(map.size)
+                            .items_center()
+                            .justify_between()
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("scrcpy 原生修饰键"),
                                     )
                                     .child(
                                         div()
                                             .font_family(theme::mono_font())
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("--shortcut-mod（下次启动投屏生效）"),
                                     ),
                             )
-                            .child(h_flex().gap(SPACE_XS).flex_wrap().children(
-                                shortcut_mods.into_iter().enumerate().map(|(i, (val, label))| {
-                                    let val_s = val.to_string();
-                                    let active = cfg.shortcut_mod.trim() == val;
-                                    chip_btn(
-                                        ("sc-shortcut-mod", i),
-                                        label,
-                                        active,
-                                        cx.listener(move |this, _, _, cx| {
-                                            let v = val_s.clone();
-                                            this.scrcpy_config.shortcut_mod = v.clone();
-                                            crate::prefs::update_prefs(|p| {
-                                                p.scrcpy_shortcut_mod = v;
-                                            });
-                                            cx.notify();
-                                        }),
-                                        theme,
-                                    )
-                                }),
-                            )),
+                            .child({
+                                let weak = cx.weak_entity();
+                                let cur_val = cfg.shortcut_mod.trim();
+                                let cur_label = shortcut_mods
+                                    .iter()
+                                    .find(|(v, _)| *v == cur_val)
+                                    .map(|(_, l)| (*l).to_string())
+                                    .unwrap_or_else(|| cur_val.to_string());
+                                AntSelect::new(
+                                    "sc-shortcut-mod-dd",
+                                    cur_label,
+                                    shortcut_mods
+                                        .into_iter()
+                                        .map(|(val, label)| {
+                                            SelectOption::new(
+                                                val.to_string(),
+                                                label,
+                                                cur_val == val,
+                                            )
+                                        })
+                                        .collect(),
+                                )
+                                .on_select(move |val, _, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.scrcpy_config.shortcut_mod = val.clone();
+                                        crate::prefs::update_prefs(|p| {
+                                            p.scrcpy_shortcut_mod = val;
+                                        });
+                                        cx.notify();
+                                    });
+                                })
+                            }),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("投屏侧边快捷工具栏"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("启动投屏时在窗口旁自动附着模拟器风格快捷按钮栏（截屏 / 电源 / 音量 / 导航）"),
                                     ),
                             )
-                            .child(wb_switch(
-                                "sc-sw-toolbar",
-                                self.mirror_toolbar_enabled,
-                                cx.listener(|this, v: &bool, _, cx| {
-                                    let enabled = *v;
-                                    this.mirror_toolbar_enabled = enabled;
-                                    crate::prefs::update_prefs(|p| {
-                                        p.mirror_toolbar_enabled = enabled;
-                                    });
-                                    this.sync_mirror_toolbars(cx);
-                                    cx.notify();
-                                }),
-                                theme,
-                            )),
+                            .child(
+                                AntSwitch::new("sc-sw-toolbar", self.mirror_toolbar_enabled)
+                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                                        let enabled = *v;
+                                        this.mirror_toolbar_enabled = enabled;
+                                        crate::prefs::update_prefs(|p| {
+                                            p.mirror_toolbar_enabled = enabled;
+                                        });
+                                        this.sync_mirror_toolbars(cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("启用投屏窗口扩展快捷键"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child(hotkey_subtitle),
                                     ),
                             )
-                            .child(wb_switch(
-                                "sc-sw-hotkeys",
-                                self.mirror_hotkeys_enabled,
-                                cx.listener(|this, v: &bool, _, cx| {
-                                    let enabled = *v;
-                                    this.mirror_hotkeys_enabled = enabled;
-                                    this.mirror_hotkeys.set_enabled(enabled);
-                                    crate::prefs::update_prefs(|p| {
-                                        p.mirror_hotkeys_enabled = enabled;
-                                    });
-                                    cx.notify();
-                                }),
-                                theme,
-                            )),
+                            .child(
+                                AntSwitch::new("sc-sw-hotkeys", self.mirror_hotkeys_enabled)
+                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                                        let enabled = *v;
+                                        this.mirror_hotkeys_enabled = enabled;
+                                        this.mirror_hotkeys.set_enabled(enabled);
+                                        crate::prefs::update_prefs(|p| {
+                                            p.mirror_hotkeys_enabled = enabled;
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("截屏保存到文件"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("按 Ctrl+Shift+S 时保存 PNG 到下方目录"),
                                     ),
                             )
-                            .child(wb_switch(
-                                "sc-sw-ss-save",
-                                self.screenshot_save_file,
-                                cx.listener(|this, v: &bool, _, cx| {
-                                    let enabled = *v;
-                                    this.screenshot_save_file = enabled;
-                                    crate::prefs::update_prefs(|p| {
-                                        p.screenshot_save_file = enabled;
-                                    });
-                                    cx.notify();
-                                }),
-                                theme,
-                            )),
+                            .child(
+                                AntSwitch::new("sc-sw-ss-save", self.screenshot_save_file)
+                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                                        let enabled = *v;
+                                        this.screenshot_save_file = enabled;
+                                        crate::prefs::update_prefs(|p| {
+                                            p.screenshot_save_file = enabled;
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
+                            .border_color(alias.color_split)
                             .items_center()
                             .justify_between()
-                            .gap(SPACE_MD)
+                            .gap(map.size_sm)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("截屏复制到剪贴板"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("按 Ctrl+Shift+S 时同时将图片写入系统剪贴板"),
                                     ),
                             )
-                            .child(wb_switch(
-                                "sc-sw-ss-clip",
-                                self.screenshot_copy_clipboard,
-                                cx.listener(|this, v: &bool, _, cx| {
-                                    let enabled = *v;
-                                    this.screenshot_copy_clipboard = enabled;
-                                    crate::prefs::update_prefs(|p| {
-                                        p.screenshot_copy_clipboard = enabled;
-                                    });
-                                    cx.notify();
-                                }),
-                                theme,
-                            )),
+                            .child(
+                                AntSwitch::new("sc-sw-ss-clip", self.screenshot_copy_clipboard)
+                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                                        let enabled = *v;
+                                        this.screenshot_copy_clipboard = enabled;
+                                        crate::prefs::update_prefs(|p| {
+                                            p.screenshot_copy_clipboard = enabled;
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(
                         v_flex()
                             .w_full()
-                            .p(SPACE_LG)
+                            .p(map.size)
                             .border_t_1()
-                            .border_color(wb.outline_variant)
-                            .gap(SPACE_SM)
+                            .border_color(alias.color_split)
+                            .gap(map.size_xs)
                             .child(
                                 v_flex()
                                     .gap(zpx(2.))
                                     .child(
                                         div()
-                                            .text_size(FONT_BODY)
+                                            .text_size(map.font_size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(wb.on_surface)
+                                            .text_color(map.color_text)
                                             .child("截屏保存目录"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(wb.on_surface_variant)
+                                            .text_size(map.font_size_sm)
+                                            .text_color(map.color_text_secondary)
                                             .child("留空使用系统图片目录下的 DroidLink"),
                                     ),
                             )
                             .child(
                                 h_flex()
                                     .w_full()
-                                    .gap(SPACE_SM)
+                                    .gap(map.size_xs)
                                     .items_center()
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(wake_input(&self.screenshot_dir_input)),
+                                            .child(ant_input(&self.screenshot_dir_input, cx)),
                                     )
-                                    .child(wake_btn(
-                                        "sc-pick-ss-dir",
-                                        Some("folder_open"),
-                                        "选择目录",
-                                        WakeBtnStyle::Subtle,
-                                        false,
-                                        cx.listener(|this, _, _, _| {
-                                            let tx = this.event_tx.clone();
-                                            std::thread::spawn(move || {
-                                                if let Some(dir) =
-                                                    rfd::FileDialog::new().pick_folder()
-                                                {
-                                                    let _ = tx.send(AppEvent::ScreenshotDirPicked(
-                                                        dir.to_string_lossy().to_string(),
-                                                    ));
-                                                }
-                                            });
-                                        }),
-                                        theme,
-                                    ))
+                                    .child(
+                                        AntButton::new("sc-pick-ss-dir", "选择目录")
+                                            .icon("folder_open")
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                let tx = this.event_tx.clone();
+                                                std::thread::spawn(move || {
+                                                    if let Some(dir) =
+                                                        rfd::FileDialog::new().pick_folder()
+                                                    {
+                                                        let _ = tx.send(
+                                                            AppEvent::ScreenshotDirPicked(
+                                                                dir.to_string_lossy().to_string(),
+                                                            ),
+                                                        );
+                                                    }
+                                                });
+                                            })),
+                                    )
                                     .when(!screenshot_dir_empty, |el| {
-                                        el.child(wake_btn(
-                                            "sc-clear-ss-dir",
-                                            None,
-                                            "默认",
-                                            WakeBtnStyle::Ghost,
-                                            false,
-                                            cx.listener(|this, _, window, cx| {
-                                                this.screenshot_dir.clear();
-                                                this.screenshot_dir_input.update(cx, |input, cx| {
-                                                    input.set_value("", window, cx);
-                                                });
-                                                crate::prefs::update_prefs(|p| {
-                                                    p.screenshot_dir.clear();
-                                                });
-                                                cx.notify();
-                                            }),
-                                            theme,
-                                        ))
+                                        el.child(
+                                            AntButton::new("sc-clear-ss-dir", "默认")
+                                                .variant(ButtonVariant::Text)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.screenshot_dir.clear();
+                                                    this.screenshot_dir_input.update(
+                                                        cx,
+                                                        |input, cx| {
+                                                            input.set_value("", window, cx);
+                                                        },
+                                                    );
+                                                    crate::prefs::update_prefs(|p| {
+                                                        p.screenshot_dir.clear();
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        )
                                     }),
                             ),
                     ),
@@ -762,148 +733,144 @@ impl QuickLinkApp {
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .child(
                         div()
                             .w_full()
-                            .px(SPACE_LG)
-                            .py(SPACE_MD)
+                            .px(map.size)
+                            .py(map.size_sm)
                             .border_b_1()
-                            .border_color(wb.outline_variant)
-                            .text_size(FONT_CAPTION)
+                            .border_color(alias.color_split)
+                            .text_size(map.font_size_sm)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(wb.on_surface_variant)
+                            .text_color(map.color_text_secondary)
                             .child("扩展快捷键列表（聚焦投屏窗口时生效）"),
                     )
                     .children(
                         MirrorHotkeyAction::ALL.iter().enumerate().map(|(i, &action)| {
                             h_flex()
                                 .w_full()
-                                .px(SPACE_LG)
-                                .py(SPACE_SM)
+                                .px(map.size)
+                                .py(map.size_xs)
                                 .when(i > 0, |el| {
-                                    el.border_t_1().border_color(wb.outline_variant)
+                                    el.border_t_1().border_color(alias.color_split)
                                 })
                                 .items_center()
                                 .justify_between()
-                                .gap(SPACE_MD)
+                                .gap(map.size_sm)
                                 .child(
                                     h_flex()
                                         .items_center()
-                                        .gap(SPACE_SM)
+                                        .gap(map.size_xs)
                                         .child(
                                             div()
-                                                .text_size(FONT_BODY)
+                                                .text_size(map.font_size)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(wb.on_surface)
+                                                .text_color(map.color_text)
                                                 .child(action.label()),
                                         )
                                         .child(
                                             div()
                                                 .font_family(theme::mono_font())
-                                                .text_size(FONT_CAPTION)
-                                                .text_color(wb.on_surface_variant)
+                                                .text_size(map.font_size_sm)
+                                                .text_color(map.color_text_secondary)
                                                 .child(action.adb_hint()),
                                         ),
                                 )
-                                .child(kbd_badge(action.shortcut_display(), true, theme))
+                                .child(AntKbd::new(action.shortcut_display()).accent(true))
                         }),
                     ),
             )
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
+                    .border_color(map.color_border_secondary)
                     .child(
                         div()
                             .w_full()
-                            .px(SPACE_LG)
-                            .py(SPACE_MD)
+                            .px(map.size)
+                            .py(map.size_sm)
                             .border_b_1()
-                            .border_color(wb.outline_variant)
-                            .text_size(FONT_CAPTION)
+                            .border_color(alias.color_split)
+                            .text_size(map.font_size_sm)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(wb.on_surface_variant)
+                            .text_color(map.color_text_secondary)
                             .child(format!("scrcpy 原生常用快捷键速查（MOD = {active_mod_label}）")),
                     )
                     .children(native_shortcuts.into_iter().enumerate().map(
                         |(i, (keys, desc))| {
                             h_flex()
                                 .w_full()
-                                .px(SPACE_LG)
-                                .py(SPACE_SM)
+                                .px(map.size)
+                                .py(map.size_xs)
                                 .when(i > 0, |el| {
-                                    el.border_t_1().border_color(wb.outline_variant)
+                                    el.border_t_1().border_color(alias.color_split)
                                 })
                                 .items_center()
                                 .justify_between()
-                                .gap(SPACE_MD)
+                                .gap(map.size_sm)
                                 .child(
                                     div()
-                                        .text_size(FONT_BODY)
-                                        .text_color(wb.on_surface)
+                                        .text_size(map.font_size)
+                                        .text_color(map.color_text)
                                         .child(desc),
                                 )
-                                .child(kbd_badge(keys, false, theme))
+                                .child(AntKbd::new(keys))
                         },
                     )),
             );
 
         let record_section = v_flex()
             .w_full()
-            .gap(SPACE_SM)
+            .gap(map.size_xs)
             .child(
                 div()
                     .font_family(theme::headline_font())
-                    .text_size(FONT_HEADING)
+                    .text_size(map.font_size_lg)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.primary)
+                    .text_color(map.color_text)
                     .child("录屏路径"),
             )
             .child(
                 h_flex()
                     .w_full()
-                    .p(SPACE_LG)
-                    .rounded(RADIUS_XL)
-                    .bg(wb.surface_low)
+                    .p(map.size)
+                    .rounded(map.border_radius_lg)
+                    .bg(map.color_bg_container)
                     .border_1()
-                    .border_color(wb.outline_variant)
-                    .gap(SPACE_SM)
+                    .border_color(map.color_border_secondary)
+                    .gap(map.size_xs)
                     .items_center()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(wake_input(&self.scrcpy_record_path_input)),
+                            .child(ant_input(&self.scrcpy_record_path_input, cx)),
                     )
-                    .child(wake_btn(
-                        "sc-pick-record",
-                        Some("folder_open"),
-                        "选择路径",
-                        WakeBtnStyle::Subtle,
-                        false,
-                        cx.listener(|this, _, _, _| {
-                            let tx = this.event_tx.clone();
-                            std::thread::spawn(move || {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("MP4 / MKV", &["mp4", "mkv"])
-                                    .set_file_name("scrcpy-record.mp4")
-                                    .save_file()
-                                {
-                                    let _ = tx.send(AppEvent::RecordPathPicked(
-                                        path.to_string_lossy().to_string(),
-                                    ));
-                                }
-                            });
-                        }),
-                        theme,
-                    ))
+                    .child(
+                        AntButton::new("sc-pick-record", "选择路径")
+                            .icon("folder_open")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                let tx = this.event_tx.clone();
+                                std::thread::spawn(move || {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("MP4 / MKV", &["mp4", "mkv"])
+                                        .set_file_name("scrcpy-record.mp4")
+                                        .save_file()
+                                    {
+                                        let _ = tx.send(AppEvent::RecordPathPicked(
+                                            path.to_string_lossy().to_string(),
+                                        ));
+                                    }
+                                });
+                            })),
+                    )
                     .when(
                         !self
                             .scrcpy_record_path_input
@@ -912,21 +879,17 @@ impl QuickLinkApp {
                             .trim()
                             .is_empty(),
                         |el| {
-                            el.child(wake_btn(
-                                "sc-clear-record",
-                                None,
-                                "清除",
-                                WakeBtnStyle::Ghost,
-                                false,
-                                cx.listener(|this, _, window, cx| {
-                                    this.scrcpy_config.record_path.clear();
-                                    this.scrcpy_record_path_input.update(cx, |input, cx| {
-                                        input.set_value("", window, cx);
-                                    });
-                                    cx.notify();
-                                }),
-                                theme,
-                            ))
+                            el.child(
+                                AntButton::new("sc-clear-record", "清除")
+                                    .variant(ButtonVariant::Text)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.scrcpy_config.record_path.clear();
+                                        this.scrcpy_record_path_input.update(cx, |input, cx| {
+                                            input.set_value("", window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
                         },
                     ),
             );
@@ -939,47 +902,140 @@ impl QuickLinkApp {
                 .max_w(zpx(1280.))
                 .mx_auto()
                 .items_start()
-                .gap(SPACE_XL)
+                .gap(map.size_lg)
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(SPACE_XL)
+                        .gap(map.size)
                         .child(quality_section)
                         .child(behavior_section)
                         .child(record_section)
-                        .child(div().h(SPACE_XS)),
+                        .child(div().h(map.size_xxs)),
                 )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(SPACE_XL)
+                        .gap(map.size)
                         .child(hotkeys_section)
-                        .child(div().h(SPACE_XS)),
+                        .child(div().h(map.size_xxs)),
                 )
                 .into_any_element()
         } else {
             v_flex()
                 .w_full()
-                .max_w(CONTENT_MAX_W)
+                .max_w(layout.content_max_w)
                 .mx_auto()
-                .gap(SPACE_XL)
+                .gap(map.size)
                 .child(quality_section)
                 .child(behavior_section)
                 .child(hotkeys_section)
                 .child(record_section)
-                .child(div().h(SPACE_XS))
+                .child(div().h(map.size_xxs))
                 .into_any_element()
         };
 
-        div()
+        let has_device = selected_dev.is_some();
+        let target_label = selected_dev
+            .as_ref()
+            .map(|d| format!("{} ({})", d.model.as_deref().unwrap_or(&d.serial), d.serial))
+            .unwrap_or_else(|| "未选择设备".to_string());
+        let serial_for_btn = self.selected_serial.clone();
+        let model_for_btn = selected_dev.as_ref().and_then(|d| d.model.clone());
+
+        let subheader = h_flex()
+            .w_full()
+            .h(layout.subheader_height)
+            .flex_shrink_0()
+            .px(map.size_lg)
+            .border_b_1()
+            .border_color(alias.color_split)
+            .items_center()
+            .justify_between()
+            .gap(map.size_sm)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(map.size_xs)
+                    .min_w_0()
+                    .child(
+                        div()
+                            .size(zpx(8.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(if has_device {
+                                map.color_success
+                            } else {
+                                map.color_border
+                            }),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(map.font_size_sm)
+                            .text_color(map.color_text_secondary)
+                            .child(format!("当前目标：{target_label}")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(map.size_xs)
+                    .child(
+                        AntButton::new("scrcpy-open-settings", "管理 scrcpy")
+                            .icon("download")
+                            .size(ButtonSize::Compact)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                settings_window::open_settings(SettingsTab::Scrcpy, cx);
+                            })),
+                    )
+                    .child(if selected_mirroring {
+                        AntButton::new("scrcpy-stop-selected", "停止投屏")
+                            .icon("stop")
+                            .danger(true)
+                            .size(ButtonSize::Compact)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.stop_mirror(&serial_for_btn, window, cx);
+                            }))
+                    } else {
+                        AntButton::new("scrcpy-start-selected", "立即投屏")
+                            .icon("play_arrow")
+                            .primary()
+                            .size(ButtonSize::Compact)
+                            .disabled(!has_device)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.launch_mirror(
+                                    &serial_for_btn,
+                                    model_for_btn.as_deref(),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                    }),
+            );
+
+        let scroll_area = div()
             .id("scrcpy-full-scroll")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scrollbar()
-            .child(div().w_full().p(SPACE_XXL).children(dirty_banner).child(body))
+            .child(
+                div()
+                    .w_full()
+                    .px(map.size_lg)
+                    .py(map.size)
+                    .children(dirty_banner)
+                    .child(body),
+            );
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(subheader)
+            .child(scroll_area)
             .into_any_element()
     }
 }

@@ -21,7 +21,8 @@ use crate::scrcpy::{
     self, ActiveMirrorSession, ScrcpyConfig, ScrcpyManager, ScrcpyStatus, SharedScrcpy,
 };
 use crate::tools::{self, DebugToggleKey, DebugToggleState, DeviceAction, DeviceDetails, RemoteFileEntry};
-use crate::ui::{DOCK_MIN_READER, INSPECTOR_WIDTH, PanelAnim, zpx};
+use crate::theme::ActiveAntTheme as _;
+use crate::ui::{DOCK_MIN_READER, PanelAnim, zpx};
 use futures_util::future::{Either, select};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity,
@@ -260,8 +261,8 @@ pub struct QuickLinkApp {
     // Layout & Shell state
     pub(super) viewport_width: Pixels,
     pub(super) active_nav: NavTab,
-    pub(super) list_collapsed: bool,
-    pub(super) list_anim: Option<PanelAnim>,
+    pub(super) rail_anim: Option<PanelAnim>,
+    pub(super) last_rail_expanded: bool,
     pub(super) inspector_open: bool,
     pub(super) inspector_overlay_open: bool,
     pub(super) inspector_anim: Option<PanelAnim>,
@@ -285,6 +286,7 @@ pub struct QuickLinkApp {
 
     // Device workbench state
     pub(super) device_segment: DeviceSegment,
+    pub(super) device_seg_anim: Option<PanelAnim>,
     pub(super) device_details: Option<DeviceDetails>,
     pub(super) details_serial: String,
     pub(super) details_loading: bool,
@@ -304,6 +306,7 @@ pub struct QuickLinkApp {
 
     // Wireless pairing
     pub(super) wireless_tab: WirelessTab,
+    pub(super) wireless_tab_anim: Option<PanelAnim>,
     pub(super) pair_address_input: Entity<InputState>,
     pub(super) pair_code_input: Entity<InputState>,
     pub(super) connect_address_input: Entity<InputState>,
@@ -471,8 +474,8 @@ impl QuickLinkApp {
             scrcpy_manager,
             viewport_width: window.viewport_size().width,
             active_nav: NavTab::Devices,
-            list_collapsed: saved.list_collapsed,
-            list_anim: None,
+            rail_anim: None,
+            last_rail_expanded: saved.rail_expanded,
             inspector_open: saved.inspector_open,
             inspector_overlay_open: false,
             inspector_anim: None,
@@ -490,6 +493,7 @@ impl QuickLinkApp {
             last_refresh_error: None,
             last_auto_refresh: Instant::now(),
             device_segment: DeviceSegment::Overview,
+            device_seg_anim: None,
             device_details: None,
             details_serial: String::new(),
             details_loading: false,
@@ -507,6 +511,7 @@ impl QuickLinkApp {
             file_transferring: false,
             file_transferring_path: None,
             wireless_tab: WirelessTab::Code,
+            wireless_tab_anim: None,
             pair_address_input,
             pair_code_input,
             connect_address_input,
@@ -760,6 +765,48 @@ impl QuickLinkApp {
             if self.device_segment == DeviceSegment::Files {
                 self.load_remote_files(&serial, "/sdcard");
             }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn device_seg_pos_now(&self) -> f32 {
+        match self.device_seg_anim {
+            Some(anim) => anim.sample().0,
+            None => self.device_segment.index() as f32,
+        }
+    }
+
+    pub(super) fn wireless_tab_pos_now(&self) -> f32 {
+        match self.wireless_tab_anim {
+            Some(anim) => anim.sample().0,
+            None => self.wireless_tab.index() as f32,
+        }
+    }
+
+    pub(super) fn set_device_segment(&mut self, seg: DeviceSegment, cx: &mut Context<Self>) {
+        if self.device_segment != seg {
+            let from = self.device_seg_pos_now();
+            self.device_segment = seg;
+            self.device_seg_anim = Some(PanelAnim::new(from, seg.index() as f32));
+        }
+        if seg == DeviceSegment::Files && !self.selected_serial.is_empty() {
+            let s = self.selected_serial.clone();
+            let d = self.remote_dir.clone();
+            self.load_remote_files(&s, &d);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_wireless_tab(&mut self, tab: WirelessTab, cx: &mut Context<Self>) {
+        if self.wireless_tab != tab {
+            let from = self.wireless_tab_pos_now();
+            self.wireless_tab = tab;
+            self.wireless_tab_anim = Some(PanelAnim::new(from, tab.index() as f32));
+        }
+        self.pair_error = None;
+        self.connect_error = None;
+        if tab == WirelessTab::Qr && self.qr_session.is_none() {
+            self.qr_session = Some(mdns::create_qr_session(&self.mdns_state));
         }
         cx.notify();
     }
@@ -1091,25 +1138,25 @@ impl QuickLinkApp {
     }
 
     pub(super) fn toggle_rail(&mut self, cx: &mut Context<Self>) {
-        let from = self.list_width_now();
-        self.list_collapsed = !self.list_collapsed;
-        let to = if self.list_collapsed {
-            0.
+        let from = self.rail_width_now();
+        let next = !crate::theme::rail_expanded();
+        crate::theme::set_rail_expanded(next, cx);
+        self.last_rail_expanded = next;
+        let to = if next {
+            shell::RAIL_EXPANDED_W
         } else {
-            self.target_list_width()
+            shell::RAIL_COLLAPSED_W
         };
-        self.list_anim = Some(PanelAnim::new(from, to));
-        let collapsed = self.list_collapsed;
-        crate::prefs::update_prefs(|p| p.list_collapsed = collapsed);
+        self.rail_anim = Some(PanelAnim::new(from, to));
         cx.notify();
     }
 
-    pub(super) fn inspector_docked(&self) -> bool {
-        self.reader_area() >= zpx(DOCK_MIN_READER)
+    pub(super) fn inspector_docked(&self, cx: &App) -> bool {
+        self.reader_area(cx) >= zpx(DOCK_MIN_READER)
     }
 
-    pub(super) fn inspector_visible(&self) -> bool {
-        if self.inspector_docked() {
+    pub(super) fn inspector_visible(&self, cx: &App) -> bool {
+        if self.inspector_docked(cx) {
             self.inspector_open
         } else {
             self.inspector_overlay_open
@@ -1117,11 +1164,11 @@ impl QuickLinkApp {
     }
 
     pub(super) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
-        if self.inspector_docked() {
-            let from = self.inspector_width_now();
+        if self.inspector_docked(cx) {
+            let from = self.inspector_width_now(cx);
             self.inspector_open = !self.inspector_open;
             let to = if self.inspector_open {
-                INSPECTOR_WIDTH.0
+                cx.ant_theme().components.layout.inspector_width_f32
             } else {
                 0.
             };
@@ -1129,10 +1176,10 @@ impl QuickLinkApp {
             let open = self.inspector_open;
             crate::prefs::update_prefs(|p| p.inspector_open = open);
         } else {
-            let from = self.inspector_width_now();
+            let from = self.inspector_width_now(cx);
             self.inspector_overlay_open = !self.inspector_overlay_open;
             let to = if self.inspector_overlay_open {
-                INSPECTOR_WIDTH.0
+                cx.ant_theme().components.layout.inspector_width_f32
             } else {
                 0.
             };
@@ -1745,8 +1792,8 @@ impl Render for QuickLinkApp {
             .text_color(fg)
             .font(crate::theme::ui_font())
             .drag_over::<ExternalPaths>(|s, _, _, cx| {
-                let wb = crate::theme::workbench(cx.theme().mode.is_dark());
-                s.border_2().border_color(wb.primary)
+                let primary = cx.ant_theme().map.color_primary;
+                s.border_2().border_color(primary)
             })
             .on_drop(cx.listener(Self::handle_drop))
             .on_action(cx.listener(|this, _: &ToggleRail, _, cx| {
@@ -1826,7 +1873,7 @@ impl Render for QuickLinkApp {
                     cx.notify();
                 } else if this.inspector_overlay_open {
                     this.inspector_overlay_open = false;
-                    this.inspector_anim = Some(PanelAnim::new(this.inspector_width_now(), 0.));
+                    this.inspector_anim = Some(PanelAnim::new(this.inspector_width_now(cx), 0.));
                     cx.notify();
                 }
             }));

@@ -31,7 +31,7 @@ pub fn set_percent(value: u16, cx: &mut App) {
         return;
     }
     crate::prefs::update_prefs(|p| p.ui_zoom = snapped);
-    crate::theme::apply_wake_theme(cx);
+    crate::theme::apply_theme(cx);
     cx.refresh_windows();
 }
 

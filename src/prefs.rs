@@ -26,7 +26,7 @@ impl Default for AppPrefs {
     fn default() -> Self {
         Self {
             appearance: "system".to_string(),
-            accent_color: "teal".to_string(),
+            accent_color: "blue".to_string(),
             radius_style: "default".to_string(),
             rail_expanded: false,
             ui_zoom: DEFAULT_ZOOM,
@@ -92,7 +92,7 @@ mod tests {
     fn default_prefs_match_wake_spec() {
         let p = AppPrefs::default();
         assert_eq!(p.appearance, "system");
-        assert_eq!(p.accent_color, "teal");
+        assert_eq!(p.accent_color, "blue");
         assert_eq!(p.radius_style, "default");
         assert!(!p.rail_expanded);
         assert_eq!(p.ui_zoom, 100);
@@ -111,7 +111,7 @@ mod tests {
     fn deserialize_partial_json_uses_defaults() {
         let p: AppPrefs = serde_json::from_str(r#"{"appearance":"dark"}"#).unwrap();
         assert_eq!(p.appearance, "dark");
-        assert_eq!(p.accent_color, "teal");
+        assert_eq!(p.accent_color, "blue");
         assert_eq!(p.radius_style, "default");
         assert!(!p.rail_expanded);
         assert_eq!(p.ui_zoom, 100);

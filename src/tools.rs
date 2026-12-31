@@ -32,16 +32,27 @@ pub struct DeviceDetails {
     pub brand: String,
     pub model: String,
     pub device_codename: String,
+    pub os_version: Option<String>,
     pub soc: String,
+    pub cpu_cores: Option<u32>,
     pub android_version: String,
     pub sdk_version: String,
     pub security_patch: String,
     pub build_id: String,
+    pub build_type: String,
+    pub fingerprint: String,
+    pub locale_timezone: String,
     pub kernel_version: String,
     pub uptime_seconds: Option<u64>,
     pub selinux: String,
+    pub bootloader_state: String,
+    pub ab_slot: String,
+    pub treble_vndk: String,
+    pub rooted: bool,
     pub abi: String,
     pub abi_list: String,
+    pub opengles_version: Option<String>,
+    pub baseband: Option<String>,
     pub resolution: String,
     pub density: String,
     pub refresh_rate: Option<f32>,
@@ -58,6 +69,8 @@ pub struct DeviceDetails {
     pub wifi_ip: Option<String>,
     pub wifi_ssid: Option<String>,
     pub wifi_rssi: Option<i32>,
+    pub wifi_link_speed_mbps: Option<u32>,
+    pub operator: Option<String>,
     pub hardware_serial: String,
 }
 
@@ -368,9 +381,115 @@ fn parse_wifi_ip(route_out: &str, addr_out: &str) -> Option<String> {
     None
 }
 
+fn parse_os_version(props: &str) -> Option<String> {
+    if let Some(v) = parse_prop_value(props, "ro.mi.os.version.name") {
+        let inc = parse_prop_value(props, "ro.mi.os.version.incremental");
+        return Some(match inc {
+            Some(i) if !i.is_empty() => format!("HyperOS {v} ({i})"),
+            _ => format!("HyperOS {v}"),
+        });
+    }
+    if let Some(v) = parse_prop_value(props, "ro.miui.ui.version.name") {
+        let inc = parse_prop_value(props, "ro.build.version.incremental");
+        return Some(match inc {
+            Some(i) if !i.is_empty() => format!("MIUI {v} ({i})"),
+            _ => format!("MIUI {v}"),
+        });
+    }
+    if let Some(v) = parse_prop_value(props, "ro.build.version.oneui") {
+        let formatted = if let Ok(num) = v.parse::<u32>() {
+            format!("{}.{}", num / 10000, (num % 10000) / 100)
+        } else {
+            v
+        };
+        return Some(format!("One UI {formatted}"));
+    }
+    if let Some(v) = parse_prop_value(props, "ro.build.version.oplusrom")
+        .or_else(|| parse_prop_value(props, "ro.build.version.opporom"))
+    {
+        return Some(format!("ColorOS {v}"));
+    }
+    if let Some(v) = parse_prop_value(props, "ro.vivo.os.build.display.id")
+        .or_else(|| parse_prop_value(props, "ro.vivo.os.version"))
+    {
+        return Some(format!("OriginOS / FuntouchOS {v}"));
+    }
+    if let Some(v) = parse_prop_value(props, "ro.build.version.magic") {
+        return Some(format!("MagicOS {v}"));
+    }
+    if let Some(v) = parse_prop_value(props, "hw_sc.build.platform.version") {
+        return Some(format!("HarmonyOS {v}"));
+    }
+    if let Some(v) = parse_prop_value(props, "ro.build.version.emui") {
+        return Some(v);
+    }
+    if let Some(v) = parse_prop_value(props, "ro.build.display.id")
+        && v.to_lowercase().contains("flyme")
+    {
+        return Some(v);
+    }
+    if let Some(v) = parse_prop_value(props, "ro.lineage.version") {
+        return Some(format!("LineageOS {v}"));
+    }
+    None
+}
+
+fn parse_opengles_version(raw: &str) -> Option<String> {
+    let val = raw.trim().parse::<u32>().ok()?;
+    let major = val >> 16;
+    let minor = val & 0xFFFF;
+    if major == 0 {
+        return None;
+    }
+    Some(format!("{major}.{minor}"))
+}
+
+fn parse_bootloader_state(props: &str) -> String {
+    let vbs = parse_prop_value(props, "ro.boot.verifiedbootstate");
+    let locked = parse_prop_value(props, "ro.boot.flash.locked");
+    let lock_label = match (locked.as_deref(), vbs.as_deref()) {
+        (Some("1"), _) | (_, Some("green")) => "已锁定",
+        (Some("0"), _) | (_, Some("orange")) => "已解锁",
+        (_, Some("yellow")) => "已锁定 (自定义密钥)",
+        _ => "未知",
+    };
+    match vbs {
+        Some(state) if !state.is_empty() => format!("{lock_label} ({state})"),
+        _ => lock_label.to_string(),
+    }
+}
+
+fn parse_ab_slot(props: &str) -> String {
+    let ab = parse_prop_value(props, "ro.build.ab_update");
+    let slot = parse_prop_value(props, "ro.boot.slot_suffix");
+    match (ab.as_deref(), slot) {
+        (Some("true"), Some(s)) if !s.is_empty() => {
+            format!("A/B (槽位 {})", s.trim_start_matches('_').to_uppercase())
+        }
+        (Some("true"), _) => "A/B".to_string(),
+        (_, Some(s)) if !s.is_empty() => {
+            format!("槽位 {}", s.trim_start_matches('_').to_uppercase())
+        }
+        _ => "A-only".to_string(),
+    }
+}
+
+fn parse_wifi_link_speed(out: &str) -> Option<u32> {
+    for line in out.lines() {
+        if let Some(idx) = line.find("Link speed:") {
+            let rest = line[idx + "Link speed:".len()..].trim();
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(mbps) = digits.parse::<u32>() {
+                return Some(mbps);
+            }
+        }
+    }
+    None
+}
+
 pub async fn get_device_details(serial: String) -> Result<DeviceDetails, String> {
     let (_, adb_path) = resolve_adb_executable();
-    // Batch lightweight commands into a single shell call to avoid spawning 14 adb processes on Windows.
+    // Batch lightweight commands into a single shell call to avoid spawning extra adb processes on Windows.
     let batch_script = "\
 echo ===QL_SEC:size===; wm size; \
 echo ===QL_SEC:density===; wm density; \
@@ -379,6 +498,8 @@ echo ===QL_SEC:df===; df -k /data; \
 echo ===QL_SEC:uname===; uname -r; \
 echo ===QL_SEC:uptime===; cat /proc/uptime; \
 echo ===QL_SEC:selinux===; getenforce; \
+echo ===QL_SEC:nproc===; nproc; \
+echo ===QL_SEC:su===; command -v su 2>/dev/null || true; \
 echo ===QL_SEC:route===; ip route; \
 echo ===QL_SEC:addr===; ip -f inet addr show wlan0; \
 echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
@@ -404,6 +525,7 @@ echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
     let (ram_total_kb, ram_available_kb) = parse_meminfo(get_sec("mem"));
     let (storage_total_kb, storage_used_kb, storage_avail_kb) = parse_df_data(get_sec("df"));
     let (wifi_ssid, wifi_rssi) = parse_wifi_status(&wifi_out);
+    let wifi_link_speed_mbps = parse_wifi_link_speed(&wifi_out);
 
     let abi = parse_prop_value(&props, "ro.product.cpu.abi").unwrap_or_else(|| "-".into());
     let abi_list =
@@ -413,15 +535,59 @@ echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
         .or_else(|| parse_prop_value(&props, "ro.board.platform"))
         .or_else(|| parse_prop_value(&props, "ro.hardware"))
         .unwrap_or_else(|| "-".into());
+    let cpu_cores = get_sec("nproc").trim().parse::<u32>().ok().filter(|&n| n > 0);
+    let rooted = !get_sec("su").trim().is_empty();
     let uname_out = get_sec("uname");
     let selinux_out = get_sec("selinux");
+
+    let locale = parse_prop_value(&props, "persist.sys.locale")
+        .or_else(|| parse_prop_value(&props, "ro.product.locale"));
+    let tz = parse_prop_value(&props, "persist.sys.timezone");
+    let locale_timezone = match (locale, tz) {
+        (Some(l), Some(t)) => format!("{l} · {t}"),
+        (Some(l), None) => l,
+        (None, Some(t)) => t,
+        (None, None) => "-".into(),
+    };
+
+    let treble = parse_prop_value(&props, "ro.treble.enabled").as_deref() == Some("true");
+    let vndk = parse_prop_value(&props, "ro.vndk.version");
+    let treble_vndk = match (treble, vndk) {
+        (true, Some(v)) if !v.is_empty() => format!("支持 · VNDK {v}"),
+        (true, _) => "支持".into(),
+        (false, Some(v)) if !v.is_empty() => format!("不支持 · VNDK {v}"),
+        (false, _) => "不支持".into(),
+    };
+
+    let opengles_version =
+        parse_prop_value(&props, "ro.opengles.version").and_then(|v| parse_opengles_version(&v));
+    let baseband = parse_prop_value(&props, "gsm.version.baseband")
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty());
+    let operator = parse_prop_value(&props, "gsm.operator.alpha")
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .filter(|s| !s.is_empty());
 
     Ok(DeviceDetails {
         brand: parse_prop_value(&props, "ro.product.brand").unwrap_or_else(|| "-".into()),
         model: parse_prop_value(&props, "ro.product.model").unwrap_or_else(|| "-".into()),
         device_codename: parse_prop_value(&props, "ro.product.device")
             .unwrap_or_else(|| "-".into()),
+        os_version: parse_os_version(&props),
         soc,
+        cpu_cores,
         android_version: parse_prop_value(&props, "ro.build.version.release")
             .unwrap_or_else(|| "-".into()),
         sdk_version: parse_prop_value(&props, "ro.build.version.sdk").unwrap_or_else(|| "-".into()),
@@ -430,6 +596,9 @@ echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
         build_id: parse_prop_value(&props, "ro.build.display.id")
             .or_else(|| parse_prop_value(&props, "ro.build.id"))
             .unwrap_or_else(|| "-".into()),
+        build_type: parse_prop_value(&props, "ro.build.type").unwrap_or_else(|| "-".into()),
+        fingerprint: parse_prop_value(&props, "ro.build.fingerprint").unwrap_or_else(|| "-".into()),
+        locale_timezone,
         kernel_version: if uname_out.is_empty() {
             "-".into()
         } else {
@@ -441,8 +610,14 @@ echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
         } else {
             selinux_out.to_string()
         },
+        bootloader_state: parse_bootloader_state(&props),
+        ab_slot: parse_ab_slot(&props),
+        treble_vndk,
+        rooted,
         abi,
         abi_list,
+        opengles_version,
+        baseband,
         resolution: parse_wm_value(get_sec("size"), "size"),
         density: parse_wm_value(get_sec("density"), "density"),
         refresh_rate: parse_refresh_rate(get_sec("peak_fps"), &display_out),
@@ -459,6 +634,8 @@ echo ===QL_SEC:peak_fps===; settings get system peak_refresh_rate";
         wifi_ip: parse_wifi_ip(get_sec("route"), get_sec("addr")),
         wifi_ssid,
         wifi_rssi,
+        wifi_link_speed_mbps,
+        operator,
         hardware_serial: parse_prop_value(&props, "ro.serialno").unwrap_or(serial),
     })
 }
@@ -1107,6 +1284,56 @@ lrwxrwxrwx 1 root root   11 2026-01-01 12:00 sdcard -> /storage/self/primary
         assert_eq!(
             build_screenshot_filename("emulator-5554", 1_798_623_529),
             "scrcpy_emulator-5554_20261230_093849.png"
+        );
+    }
+
+    #[test]
+    fn parse_os_version_detects_major_vendor_roms() {
+        let hyper = "[ro.mi.os.version.name]: [OS2.0]\n[ro.mi.os.version.incremental]: [OS2.0.10.0.VNCCNXM]";
+        assert_eq!(
+            parse_os_version(hyper),
+            Some("HyperOS OS2.0 (OS2.0.10.0.VNCCNXM)".into())
+        );
+
+        let oneui = "[ro.build.version.oneui]: [60101]";
+        assert_eq!(parse_os_version(oneui), Some("One UI 6.1".into()));
+
+        let color = "[ro.build.version.oplusrom]: [V14.0.0]";
+        assert_eq!(parse_os_version(color), Some("ColorOS V14.0.0".into()));
+
+        let lineage = "[ro.lineage.version]: [21.0-20260101-NIGHTLY]";
+        assert_eq!(
+            parse_os_version(lineage),
+            Some("LineageOS 21.0-20260101-NIGHTLY".into())
+        );
+
+        assert_eq!(parse_os_version("[ro.product.brand]: [google]"), None);
+    }
+
+    #[test]
+    fn parse_opengles_bootloader_slot_and_link_speed() {
+        assert_eq!(parse_opengles_version("196610"), Some("3.2".into()));
+        assert_eq!(parse_opengles_version("131072"), Some("2.0".into()));
+        assert_eq!(parse_opengles_version("bad"), None);
+
+        assert_eq!(
+            parse_bootloader_state("[ro.boot.flash.locked]: [0]\n[ro.boot.verifiedbootstate]: [orange]"),
+            "已解锁 (orange)"
+        );
+        assert_eq!(
+            parse_bootloader_state("[ro.boot.flash.locked]: [1]\n[ro.boot.verifiedbootstate]: [green]"),
+            "已锁定 (green)"
+        );
+
+        assert_eq!(
+            parse_ab_slot("[ro.build.ab_update]: [true]\n[ro.boot.slot_suffix]: [_a]"),
+            "A/B (槽位 A)"
+        );
+        assert_eq!(parse_ab_slot(""), "A-only");
+
+        assert_eq!(
+            parse_wifi_link_speed("Wifi is connected to \"MyNet\"\nLink speed: 866Mbps, RSSI: -52"),
+            Some(866)
         );
     }
 }

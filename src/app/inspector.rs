@@ -1,16 +1,14 @@
 use super::format::{fmt_kb, format_uptime};
 use super::*;
-use crate::theme;
+use crate::theme::{self, ActiveAntTheme as _};
 use crate::ui::{
-    FONT_BODY, FONT_CAPTION, FONT_LABEL, INSPECTOR_WIDTH, RADIUS_DEFAULT,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SUBHEADER_HEIGHT, focus_ring_shadow,
-    is_activate_key, keyed_focus, ms_icon, zpx,
+    AntEmpty, focus_ring_shadow, is_activate_key, keyed_focus, ms_icon, zpx,
 };
 use gpui_kit::{
     AnyElement, FontWeight, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     component::{
-        ActiveTheme as _, Sizable as _, h_flex, scroll::ScrollableElement as _,
+        Sizable as _, h_flex, scroll::ScrollableElement as _,
         spinner::Spinner, tooltip::Tooltip, v_flex,
     },
 };
@@ -21,13 +19,16 @@ impl QuickLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ring = cx.theme().ring;
-        let wb = theme::workbench(cx.theme().mode.is_dark());
+        let ant = cx.ant_theme().clone();
+        let map = ant.map;
+        let alias = ant.alias;
+        let layout = ant.components.layout;
+        let ring = map.color_primary;
 
-        let width_now = if self.inspector_docked() {
-            px(self.inspector_width_now() * crate::ui_zoom::factor())
+        let width_now = if self.inspector_docked(cx) {
+            px(self.inspector_width_now(cx) * crate::ui_zoom::factor())
         } else {
-            INSPECTOR_WIDTH.get()
+            layout.inspector_width
         };
 
         let serial = self.selected_serial.clone();
@@ -36,16 +37,18 @@ impl QuickLinkApp {
             keyed_focus("inspector-refresh-focus", !self.details_loading, window, cx);
         let header = h_flex()
             .w_full()
-            .h(SUBHEADER_HEIGHT)
+            .h(layout.subheader_height)
             .flex_shrink_0()
-            .px(SPACE_LG)
+            .px(map.size)
+            .border_b_1()
+            .border_color(alias.color_split)
             .items_center()
             .justify_between()
             .child(
                 div()
-                    .text_size(FONT_BODY)
+                    .text_size(map.font_size)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.on_surface)
+                    .text_color(map.color_text)
                     .child("设备详情"),
             )
             .child(
@@ -53,13 +56,14 @@ impl QuickLinkApp {
                     .id("inspector-refresh")
                     .track_focus(&refresh_fh)
                     .size(zpx(28.))
-                    .rounded(RADIUS_DEFAULT)
+                    .rounded(map.border_radius_xs)
                     .flex()
                     .items_center()
                     .justify_center()
+                    .cursor_pointer()
                     .when(refresh_focused, |el| el.shadow(focus_ring_shadow(ring)))
-                    .text_color(wb.on_surface_variant)
-                    .hover(move |s| s.bg(wb.surface_high).text_color(wb.on_surface))
+                    .text_color(map.color_text_secondary)
+                    .hover(move |s| s.bg(alias.color_bg_text_hover).text_color(map.color_text))
                     .tooltip(|window, cx| Tooltip::new("刷新设备详情").build(window, cx))
                     .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
                         if is_activate_key(ev) && !serial_key.is_empty() {
@@ -79,7 +83,7 @@ impl QuickLinkApp {
                     .child(if self.details_loading {
                         Spinner::new()
                             .with_size(zpx(14.))
-                            .color(wb.on_surface_variant)
+                            .color(map.color_text_secondary)
                             .into_any_element()
                     } else {
                         ms_icon("refresh", 16.).into_any_element()
@@ -87,13 +91,28 @@ impl QuickLinkApp {
             );
 
         let body: AnyElement = if let Some(d) = self.device_details.clone() {
-            let sys_rows = [
+            let mut sys_rows: Vec<(&'static str, &'static str, &str, String, Option<Hsla>)> = vec![
                 ("ins-model", "smartphone", "型号", format!("{} {}", d.brand, d.model), None),
                 ("ins-code", "sell", "代号", format!("{} · {}", d.device_codename, d.hardware_serial), None),
-                ("ins-soc", "memory", "芯片", d.soc, None),
-                ("ins-android", "android", "系统", format!("{} (API {})", d.android_version, d.sdk_version), None),
+            ];
+            if let Some(os) = d.os_version {
+                sys_rows.push(("ins-os", "layers", "OS 版本", os, Some(map.color_primary_text)));
+            }
+            sys_rows.extend([
+                ("ins-android", "android", "Android", format!("{} (API {})", d.android_version, d.sdk_version), None),
                 ("ins-patch", "shield", "补丁", d.security_patch, None),
-                ("ins-build", "info", "构建", d.build_id, None),
+                (
+                    "ins-build",
+                    "info",
+                    "构建",
+                    if d.build_type != "-" && !d.build_type.is_empty() {
+                        format!("{} ({})", d.build_id, d.build_type)
+                    } else {
+                        d.build_id
+                    },
+                    None,
+                ),
+                ("ins-fp", "description", "指纹", d.fingerprint, None),
                 ("ins-kernel", "terminal", "内核", d.kernel_version, None),
                 (
                     "ins-uptime",
@@ -104,7 +123,20 @@ impl QuickLinkApp {
                         .unwrap_or_else(|| "-".into()),
                     None,
                 ),
-                ("ins-selinux", "lock", "SELinux", d.selinux, Some(wb.success)),
+                ("ins-locale", "public", "语言/时区", d.locale_timezone, None),
+            ]);
+
+            let hw_rows = [
+                (
+                    "ins-soc",
+                    "memory",
+                    "芯片",
+                    match d.cpu_cores {
+                        Some(cores) => format!("{} ({cores} 核)", d.soc),
+                        None => d.soc,
+                    },
+                    None,
+                ),
                 (
                     "ins-abi",
                     "developer_board",
@@ -116,6 +148,42 @@ impl QuickLinkApp {
                     },
                     None,
                 ),
+                (
+                    "ins-gles",
+                    "tune",
+                    "OpenGL ES",
+                    d.opengles_version.unwrap_or_else(|| "-".into()),
+                    None,
+                ),
+                (
+                    "ins-baseband",
+                    "speed",
+                    "基带",
+                    d.baseband.unwrap_or_else(|| "-".into()),
+                    None,
+                ),
+            ];
+
+            let selinux_color = match d.selinux.as_str() {
+                "Enforcing" => Some(map.color_success),
+                "Permissive" => Some(map.color_warning),
+                _ => None,
+            };
+            let bl_color = if d.bootloader_state.contains("已解锁") {
+                Some(map.color_warning)
+            } else if d.bootloader_state.contains("已锁定") {
+                Some(map.color_success)
+            } else {
+                None
+            };
+            let root_text = if d.rooted { "已 Root (检测到 su)".into() } else { "未 Root".into() };
+            let root_color = if d.rooted { Some(map.color_warning) } else { None };
+            let sec_rows = [
+                ("ins-selinux", "lock", "SELinux", d.selinux, selinux_color),
+                ("ins-bl", "shield", "Bootloader", d.bootloader_state, bl_color),
+                ("ins-slot", "layers", "分区", d.ab_slot, None),
+                ("ins-treble", "developer_board", "Treble", d.treble_vndk, None),
+                ("ins-root", "terminal", "Root", root_text, root_color),
             ];
 
             let screen_rows = [
@@ -157,7 +225,7 @@ impl QuickLinkApp {
                             .unwrap_or_else(|| "-".into()),
                         d.battery_health
                     ),
-                    Some(wb.success),
+                    Some(map.color_success),
                 ),
             ];
 
@@ -180,17 +248,17 @@ impl QuickLinkApp {
 
             let mem_section = v_flex()
                 .w_full()
-                .pt(SPACE_MD)
-                .pb(SPACE_MD)
-                .px(SPACE_LG)
+                .pt(map.size_sm)
+                .pb(map.size_sm)
+                .px(map.size)
                 .border_t_1()
-                .border_color(wb.outline_variant)
-                .gap(SPACE_SM)
+                .border_color(alias.color_split)
+                .gap(map.size_xs)
                 .child(
                     div()
-                        .text_size(FONT_CAPTION)
+                        .text_size(map.font_size_sm)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(wb.primary)
+                        .text_color(map.color_text_secondary)
                         .child("内存与存储"),
                 )
                 .child(meter_bar(
@@ -198,61 +266,61 @@ impl QuickLinkApp {
                     format!("{} / {}", fmt_kb(ram_used_kb), fmt_kb(d.ram_total_kb)),
                     ram_ratio,
                     Some(format!("可用 {}", fmt_kb(d.ram_available_kb))),
-                    wb.primary,
-                    wb.surface_highest,
-                    wb.on_surface,
-                    wb.on_surface_variant,
+                    map.color_primary,
+                    map.color_fill_secondary,
+                    map.color_text,
+                    map.color_text_secondary,
+                    map.font_size_sm,
                 ))
                 .child(meter_bar(
                     "存储",
                     format!("{} / {}", fmt_kb(d.storage_used_kb), fmt_kb(d.storage_total_kb)),
                     disk_ratio,
                     Some(format!("可用 {}", fmt_kb(d.storage_avail_kb))),
-                    wb.secondary,
-                    wb.surface_highest,
-                    wb.on_surface,
-                    wb.on_surface_variant,
+                    map.color_warning,
+                    map.color_fill_secondary,
+                    map.color_text,
+                    map.color_text_secondary,
+                    map.font_size_sm,
                 ));
 
+            let signal_text = match (d.wifi_rssi, d.wifi_link_speed_mbps) {
+                (Some(r), Some(spd)) => format!("{r} dBm · {spd} Mbps"),
+                (Some(r), None) => format!("{r} dBm"),
+                (None, Some(spd)) => format!("{spd} Mbps"),
+                (None, None) => "-".into(),
+            };
             let wifi_rows = [
                 ("ins-ip", "public", "Wi-Fi IP", d.wifi_ip.unwrap_or_else(|| "-".into()), None),
                 ("ins-ssid", "wifi", "SSID", d.wifi_ssid.unwrap_or_else(|| "-".into()), None),
-                (
-                    "ins-rssi",
-                    "speed",
-                    "信号",
-                    d.wifi_rssi
-                        .map(|r| format!("{r} dBm"))
-                        .unwrap_or_else(|| "-".into()),
-                    None,
-                ),
+                ("ins-rssi", "speed", "信号/速率", signal_text, None),
+                ("ins-op", "smartphone", "运营商", d.operator.unwrap_or_else(|| "-".into()), None),
             ];
 
             v_flex()
                 .w_full()
-                .child(self.inspector_section("系统", &sys_rows, false, wb, window, cx))
-                .child(self.inspector_section("屏幕与电池", &screen_rows, true, wb, window, cx))
+                .child(self.inspector_section("系统与 ROM", &sys_rows, false, &ant, window, cx))
+                .child(self.inspector_section("硬件与芯片", &hw_rows, true, &ant, window, cx))
+                .child(self.inspector_section("安全与分区", &sec_rows, true, &ant, window, cx))
+                .child(self.inspector_section("屏幕与电池", &screen_rows, true, &ant, window, cx))
                 .child(mem_section)
-                .child(self.inspector_section("网络 Wi-Fi", &wifi_rows, true, wb, window, cx))
+                .child(self.inspector_section("网络与连接", &wifi_rows, true, &ant, window, cx))
                 .into_any_element()
         } else if self.details_loading {
             h_flex()
-                .px(SPACE_LG)
-                .py(SPACE_LG)
-                .gap(SPACE_SM)
+                .px(map.size)
+                .py(map.size)
+                .gap(map.size_xs)
                 .items_center()
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface_variant)
+                .text_size(map.font_size_sm)
+                .text_color(map.color_text_secondary)
                 .child(Spinner::new().with_size(zpx(14.)))
                 .child("正在读取设备信息")
                 .into_any_element()
         } else {
-            div()
-                .px(SPACE_LG)
-                .py(SPACE_LG)
-                .text_size(FONT_CAPTION)
-                .text_color(wb.on_surface_variant)
-                .child("暂无设备详情")
+            AntEmpty::new("info", "暂无设备详情")
+                .description("选择在线设备后自动读取")
+                .compact(true)
                 .into_any_element()
         };
 
@@ -260,13 +328,13 @@ impl QuickLinkApp {
             .w(width_now)
             .h_full()
             .flex_shrink_0()
-            .bg(wb.surface_low)
+            .bg(map.color_bg_container)
             .border_l_1()
-            .border_color(wb.outline_variant)
+            .border_color(alias.color_split)
             .overflow_hidden()
             .child(
                 v_flex()
-                    .w(INSPECTOR_WIDTH)
+                    .w(layout.inspector_width)
                     .h_full()
                     .flex_shrink_0()
                     .child(header)
@@ -276,7 +344,7 @@ impl QuickLinkApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scrollbar()
-                            .child(v_flex().w_full().pb(SPACE_LG).child(body)),
+                            .child(v_flex().w_full().pt(map.size_sm).pb(map.size).child(body)),
                     ),
             )
             .into_any_element()
@@ -287,31 +355,31 @@ impl QuickLinkApp {
         title: &str,
         rows: &[(&'static str, &'static str, &str, String, Option<Hsla>)],
         top_border: bool,
-        wb: theme::WorkbenchColors,
+        ant: &theme::AntTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ring = cx.theme().ring;
+        let map = ant.map;
+        let alias = ant.alias;
+        let ring = map.color_primary;
         let row_focus_states: Vec<_> = rows
             .iter()
             .map(|(id, _, _, _, _)| keyed_focus(format!("ins-focus:{id}"), true, window, cx))
             .collect();
         v_flex()
             .w_full()
-            .pt(SPACE_MD)
-            .pb(SPACE_MD)
-            .px(SPACE_MD)
-            .gap(SPACE_XS)
-            .when(top_border, |el| {
-                el.border_t_1().border_color(wb.outline_variant)
-            })
+            .pt(map.size_sm)
+            .pb(map.size_sm)
+            .px(map.size_sm)
+            .gap(map.size_xxs)
+            .when(top_border, |el| el.border_t_1().border_color(alias.color_split))
             .child(
                 div()
-                    .px(SPACE_XS)
-                    .pb(SPACE_XS)
-                    .text_size(FONT_CAPTION)
+                    .px(map.size_xxs)
+                    .pb(map.size_xxs)
+                    .text_size(map.font_size_sm)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(wb.primary)
+                    .text_color(map.color_text_secondary)
                     .child(title.to_string()),
             )
             .children(rows.iter().enumerate().map(|(i, (id, icon_name, label, value, val_color))| {
@@ -320,20 +388,20 @@ impl QuickLinkApp {
                 let val_copy = value.clone();
                 let val_copy_k = val_copy.clone();
                 let copied = self.is_copied(&key);
-                let text_col = val_color.unwrap_or(wb.on_surface);
+                let text_col = val_color.unwrap_or(map.color_text);
                 let (row_fh, row_focused) = row_focus_states[i].clone();
                 h_flex()
                     .id(*id)
                     .track_focus(&row_fh)
                     .w_full()
                     .h(zpx(26.))
-                    .px(SPACE_XS)
-                    .rounded(RADIUS_DEFAULT)
+                    .px(map.size_xxs)
+                    .rounded(map.border_radius_xs)
                     .items_center()
                     .justify_between()
-                    .gap(SPACE_SM)
+                    .gap(map.size_xs)
                     .when(row_focused, |el| el.shadow(focus_ring_shadow(ring)))
-                    .hover(move |s| s.bg(wb.surface_high))
+                    .hover(move |s| s.bg(alias.color_bg_text_hover))
                     .tooltip({
                         let v = value.clone();
                         let l = (*label).to_string();
@@ -352,12 +420,12 @@ impl QuickLinkApp {
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap(SPACE_XS)
-                            .child(ms_icon(icon_name, 14.).text_color(wb.on_surface_variant))
+                            .gap(map.size_xxs)
+                            .child(ms_icon(icon_name, 14.).text_color(alias.color_icon))
                             .child(
                                 div()
-                                    .text_size(FONT_LABEL)
-                                    .text_color(wb.on_surface_variant)
+                                    .text_size(map.font_size_sm)
+                                    .text_color(map.color_text_secondary)
                                     .child(label.to_string()),
                             ),
                     )
@@ -367,18 +435,18 @@ impl QuickLinkApp {
                             .min_w_0()
                             .justify_end()
                             .items_center()
-                            .gap(SPACE_XS)
+                            .gap(map.size_xxs)
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
                                     .font_family(theme::mono_font())
-                                    .text_size(FONT_LABEL)
+                                    .text_size(map.font_size_sm)
                                     .text_color(text_col)
                                     .child(value.clone()),
                             )
                             .when(copied, |el| {
-                                el.child(ms_icon("check", 13.).text_color(wb.success))
+                                el.child(ms_icon("check", 13.).text_color(map.color_success))
                             }),
                     )
             }))
@@ -396,12 +464,13 @@ fn meter_bar(
     track_color: Hsla,
     fg: Hsla,
     muted_fg: Hsla,
+    font_size: Pixels,
 ) -> AnyElement {
     let tip_id = format!("meter-{label}");
     v_flex()
         .id(gpui_kit::SharedString::from(tip_id))
         .w_full()
-        .gap(SPACE_XS)
+        .gap(zpx(4.))
         .when_some(tip, |el, t| {
             el.tooltip(move |window, cx| Tooltip::new(t.clone()).build(window, cx))
         })
@@ -412,14 +481,14 @@ fn meter_bar(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(FONT_LABEL)
+                        .text_size(font_size)
                         .text_color(muted_fg)
                         .child(label.to_string()),
                 )
                 .child(
                     div()
                         .font_family(theme::mono_font())
-                        .text_size(FONT_LABEL)
+                        .text_size(font_size)
                         .text_color(fg)
                         .child(value_text),
                 ),

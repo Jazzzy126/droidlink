@@ -1,6 +1,6 @@
 [package]
 name = "droidlink"
-version = "0.1.0"
+version = "0.1.2"
 description = "DroidLink - 纯 Rust (GPUI / gpui-component) Android 无线调试、APK 安装与 scrcpy 投屏工具"
 license = "MIT"
 edition = "2024"

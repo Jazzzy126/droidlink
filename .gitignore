@@ -1,0 +1,21 @@
+# Rust build artifacts
+/target/
+
+# Local Cargo linker config (uses local rust-lld; GitHub Actions windows-latest uses default MSVC linker)
+/.cargo/config.toml
+
+# Local AI agent skills and lock metadata
+/.agents/
+/skills-lock.json
+
+# Runtime fallback data directory
+/.droidlink-data/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.log
